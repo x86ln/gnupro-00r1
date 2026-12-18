@@ -15,12 +15,12 @@
  *
  *  This code is distributed in the hope that it will be useful but
  *  WITHOUT ANY WARRANTY. ALL WARRANTIES, EXPRESS OR IMPLIED ARE HEREBY
- *  DISCLAIMED. This includes but is not limited to warranties of
+ *  DISCLAMED. This includes but is not limited to warranties of
  *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
  *
- * $Revision: 1.5.6.1 $
- * $Author: release $
- * $Date: 2003/02/04 03:02:13 $
+ * $Revision: 1.5 $
+ * $Author: cgf $
+ * $Date: 2000/06/22 19:09:50 $
  *
  */
 
@@ -75,16 +75,6 @@ struct _finddata_t
 	char		name[FILENAME_MAX];	/* may include spaces. */
 };
 
-struct _finddatai64_t {
-    unsigned    attrib;
-    time_t      time_create;
-    time_t      time_access;
-    time_t      time_write;
-    __int64     size;
-    char        name[FILENAME_MAX];
-};
-
-
 #ifndef _WFINDDATA_T_DEFINED
 struct _wfinddata_t {
     	unsigned	attrib;
@@ -94,15 +84,6 @@ struct _wfinddata_t {
     	_fsize_t	size;
     	wchar_t		name[FILENAME_MAX];	/* may include spaces. */
 };
-struct _wfinddatai64_t {
-    unsigned    attrib;
-    time_t      time_create;
-    time_t      time_access;
-    time_t      time_write;
-    __int64     size;
-    wchar_t     name[FILENAME_MAX];
-};
-
 #define _WFINDDATA_T_DEFINED
 #endif
 
@@ -125,15 +106,6 @@ char*	_getcwd (char*, int);
 int	_mkdir (const char*);
 char*	_mktemp (char*);
 int	_rmdir (const char*);
-
-
-#ifdef __MSVCRT__
-__int64  _filelengthi64(int);
-long _findfirsti64(const char*, struct _finddatai64_t*);
-int _findnexti64(long, struct _finddatai64_t*);
-__int64  _lseeki64(int, __int64, int);
-__int64  _telli64(int);
-#endif /* __MSVCRT__ */
 
 
 #ifndef _NO_OLDNAMES
@@ -177,7 +149,6 @@ extern "C" {
 int		_access (const char*, int);
 int		_chsize (int, long);
 int		_close (int);
-int		_commit(int);
 
 /* NOTE: The only significant bit in unPermissions appears to be bit 7 (0x80),
  *       the "owner write permission" bit (on FAT). */
@@ -222,23 +193,17 @@ int		_unlink (const char*);
 int		_write (int, const void*, unsigned int);
 
 /* Wide character versions. Also declared in wchar.h. */
-/* Not in crtdll.dll */
-#if !defined (_WIO_DEFINED)
-#if defined (__MSVCRT__)
-int 		_waccess(const wchar_t*, int);
-int 		_wchmod(const wchar_t*, int);
-int 		_wcreat(const wchar_t*, int);
-long 		_wfindfirst(wchar_t*, struct _wfinddata_t*);
+int 		_waccess(const wchar_t *, int);
+int 		_wchmod(const wchar_t *, int);
+int 		_wcreat(const wchar_t *, int);
+long 		_wfindfirst(wchar_t *, struct _wfinddata_t *);
 int 		_wfindnext(long, struct _wfinddata_t *);
-int 		_wunlink(const wchar_t*);
-int 		_wopen(const wchar_t*, int, ...);
-int 		_wsopen(const wchar_t*, int, int, ...);
-wchar_t * 	_wmktemp(wchar_t*);
-long  _wfindfirsti64(const wchar_t*, struct _wfinddatai64_t*);
-int  _wfindnexti64(long, struct _wfinddatai64_t*);
-#endif /* defined (__MSVCRT__) */
-#define _WIO_DEFINED
-#endif /* _WIO_DEFINED */
+int 		_wunlink(const wchar_t *);
+int 		_wrename(const wchar_t *, const wchar_t *);
+int 		_wopen(const wchar_t *, int, ...);
+int 		_wsopen(const wchar_t *, int, int, ...);
+wchar_t * 	_wmktemp(wchar_t *);
+
 
 #ifndef	_NO_OLDNAMES
 /*
@@ -268,8 +233,6 @@ int		write (int, const void*, unsigned int);
 #endif /* _UWIN */
 
 /* Wide character versions. Also declared in wchar.h. */
-/* Where do these live? Not in libmoldname.a nor in libmsvcrt.a */
-#if 0
 int 		waccess(const wchar_t *, int);
 int 		wchmod(const wchar_t *, int);
 int 		wcreat(const wchar_t *, int);
@@ -280,7 +243,6 @@ int 		wrename(const wchar_t *, const wchar_t *);
 int 		wopen(const wchar_t *, int, ...);
 int 		wsopen(const wchar_t *, int, int, ...);
 wchar_t * 	wmktemp(wchar_t *);
-#endif
 
 #endif	/* Not _NO_OLDNAMES */
 

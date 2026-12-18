@@ -6,22 +6,22 @@
 # environments.
 
 ### Top-level install directory
-INSTALL_ROOT=/opt/redhat
+INSTALL_ROOT=/usr/cygnus
 
 ### Top-level vault directory
-VAULT_ROOT=/opt/redhat/release-vault
+VAULT_ROOT=/usr/cygnus/release-vault
 
 ### Variables for each product, might change this later
 CDK_BUNDLE=comp-tools
 CDK_MODULE=comp-tools
-CDK_RELEASE=gnupro-00r1p1
+CDK_RELEASE=gnupro-00r1
 CDK_PREFIX=${INSTALL_ROOT}/${CDK_RELEASE}
 CDK_VAULT=${VAULT_ROOT}/${CDK_RELEASE}
 CDK_TAG=${CDK-RELEASE}-release
 
 UTOOLS_BUNDLE=user-tools
 UTOOLS_MODULE=user-tools
-UTOOLS_RELEASE=gnupro-00r1
+UTOOLS_RELEASE=TBD-YYMMDD
 UTOOLS_PREFIX=${INSTALL_ROOT}/${EMACS_RELEASE}
 UTOOLS_VAULT=${VAULT_ROOT}/${EMACS_RELEASE}
 UTOOLS_TAG=${EMACS_RELEASE}-release

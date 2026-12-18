@@ -1,6 +1,6 @@
 /* libcmain.c
 
-   Copyright 1996, 1997, 1998, 2000, 2001 Red Hat, Inc.
+   Copyright 1996, 1997, 1998, 2000 Cygnus Solutions.
 
 This file is part of Cygwin.
 

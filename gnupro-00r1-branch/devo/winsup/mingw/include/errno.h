@@ -15,12 +15,12 @@
  *
  *  This code is distributed in the hope that it will be useful but
  *  WITHOUT ANY WARRANTY. ALL WARRANTIES, EXPRESS OR IMPLIED ARE HEREBY
- *  DISCLAIMED. This includes but is not limited to warranties of
+ *  DISCLAMED. This includes but is not limited to warranties of
  *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
  *
- * $Revision: 1.7.6.1 $
- * $Author: release $
- * $Date: 2003/02/04 03:02:13 $
+ * $Revision: 1.7 $
+ * $Author: cgf $
+ * $Date: 2000/06/22 19:09:50 $
  *
  */
 
@@ -104,7 +104,7 @@ extern "C" {
 #undef errno
 extern int errno;
 #else
-int*	_errno(void);
+int*	_errno();
 #define	errno		(*_errno())
 #endif
 

@@ -1,6 +1,6 @@
 /* registry.cc: registry interface
 
-   Copyright 1996, 1997, 1998, 1999, 2000, 2001 Red Hat, Inc.
+   Copyright 1996, 1997, 1998, 1999, 2000 Cygnus Solutions.
 
 This file is part of Cygwin.
 
@@ -9,12 +9,8 @@ Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
 details. */
 
 #include "winsup.h"
-#include "shared_info.h"
-#include "registry.h"
-#include "security.h"
-#include <cygwin/version.h>
 
-static char NO_COPY cygnus_class[] = "cygnus";
+char cygnus_class[] = "cygnus";
 
 reg_key::reg_key (HKEY top, REGSAM access, ...)
 {
@@ -86,7 +82,7 @@ reg_key::build_reg (HKEY top, REGSAM access, va_list av)
 	 be created and set had_to_create appropriately. */
       if (strcmp (name, CYGWIN_INFO_CYGWIN_MOUNT_REGISTRY_NAME) == 0)
 	if (disp == REG_CREATED_NEW_KEY)
-	  mount_table->had_to_create_mount_areas++;
+	  cygwin_shared->mount.had_to_create_mount_areas++;
     }
 }
 
@@ -202,8 +198,7 @@ get_registry_hive_path (const PSID psid, char *path)
 
   if (!psid || !path)
     return NULL;
-  cygsid csid (psid);
-  csid.string (sid);
+  convert_sid_to_string_sid (psid, sid);
   strcpy (key,"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\");
   strcat (key, sid);
   if (!RegOpenKeyExA (HKEY_LOCAL_MACHINE, key, 0, KEY_READ, &hkey))
@@ -213,11 +208,11 @@ get_registry_hive_path (const PSID psid, char *path)
 
       key[0] = '\0';
       if (!RegQueryValueExA (hkey, "ProfileImagePath", 0, &type,
-			     (BYTE *)buf, (siz = 256, &siz)))
-	ExpandEnvironmentStringsA (buf, key, 256);
+                             (BYTE *)buf, (siz = 256, &siz)))
+        ExpandEnvironmentStringsA (buf, key, 256);
       RegCloseKey (hkey);
       if (key[0])
-	return strcpy (path, key);
+        return strcpy (path, key);
     }
   return NULL;
 }
@@ -233,9 +228,8 @@ load_registry_hive (PSID psid)
   if (!psid)
     return;
   /* Check if user hive is already loaded. */
-  cygsid csid (psid);
-  csid.string (sid);
-  if (!RegOpenKeyExA (HKEY_USERS, csid.string (sid), 0, KEY_READ, &hkey))
+  if (!RegOpenKeyExA (HKEY_USERS, convert_sid_to_string_sid (psid, sid),
+                      0, KEY_READ, &hkey))
     {
       debug_printf ("User registry hive for %s already exists", sid);
       RegCloseKey (hkey);
@@ -245,7 +239,7 @@ load_registry_hive (PSID psid)
     {
       strcat (path, "\\NTUSER.DAT");
       if ((ret = RegLoadKeyA (HKEY_USERS, sid, path)) != ERROR_SUCCESS)
-	debug_printf ("Loading user registry hive for %s failed: %d", sid, ret);
+        debug_printf ("Loading user registry hive for %s failed: %d", sid, ret);
     }
 }
 

@@ -1,6 +1,6 @@
 /* errno.cc: errno-related functions
 
-   Copyright 1996, 1997, 1998, 1999, 2000, 2001 Red Hat, Inc.
+   Copyright 1996, 1997, 1998, 1999, 2000 Cygnus Solutions.
 
 This file is part of Cygwin.
 
@@ -8,16 +8,10 @@ This software is a copyrighted work licensed under the terms of the
 Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
 details. */
 
-#define _sys_nerr FOO_sys_nerr
-#define sys_nerr FOOsys_nerr
-#include "winsup.h"
 #define _REENT_ONLY
 #include <stdio.h>
+#include "winsup.h"
 #include <errno.h>
-#include "cygerrno.h"
-#include "thread.h"
-#undef _sys_nerr
-#undef sys_nerr
 
 /* Table to map Windows error codes to Errno values.  */
 /* FIXME: Doing things this way is a little slow.  It's trivial to change
@@ -25,9 +19,9 @@ details. */
 
 #define X(w, e) {ERROR_##w, #w, e}
 
-static const NO_COPY struct
+static const struct
   {
-    DWORD w;		 /* windows version of error */
+    int w;		 /* windows version of error */
     const char *s;	 /* text of windows version */
     int e;		 /* errno version of error */
   }
@@ -106,42 +100,42 @@ errmap[] =
   X (SETMARK_DETECTED,		ESPIPE),
   X (NO_DATA_DETECTED,		ENOSPC),
   X (POSSIBLE_DEADLOCK,		EDEADLOCK),
-  X (CRC,			EIO),
-  X (NEGATIVE_SEEK,		EINVAL),
-  X (NOT_READY,			ENOMEDIUM),
-  X (DISK_FULL,			ENOSPC),
-  X (NOACCESS,			EFAULT),
-  X (FILE_INVALID,		ENXIO),
+  X (CRC,                       EIO),
+  X (NEGATIVE_SEEK,             EINVAL),
+  X (NOT_READY,                 ENOMEDIUM),
+  X (DISK_FULL,		        ENOSPC),
+  X (NOACCESS,		        EFAULT),
   { 0, NULL, 0}
 };
 
-int __stdcall
-geterrno_from_win_error (DWORD code, int deferrno)
-{
-  for (int i = 0; errmap[i].w != 0; ++i)
-    if (code == errmap[i].w)
-      {
-	syscall_printf ("windows error %u == errno %d", code, errmap[i].e);
-	return errmap[i].e;
-      }
-
-  syscall_printf ("unknown windows error %u, setting errno to %d", code,
-		  deferrno);
-  return deferrno;	/* FIXME: what's so special about EACCESS? */
-}
-
 /* seterrno_from_win_error: Given a Windows error code, set errno
    as appropriate. */
-void __stdcall
-seterrno_from_win_error (const char *file, int line, DWORD code)
+void
+seterrno_from_win_error (const char *file, int line, int code)
 {
-  syscall_printf ("%s:%d errno %d", file, line, code);
-  set_errno (geterrno_from_win_error (code, EACCES));
-  return;
+  int i;
+
+  for (i = 0; errmap[i].w != 0; ++i)
+    if (code == errmap[i].w)
+      break;
+
+  if (errmap[i].w != 0)
+    {
+      if (strace.active)
+	strace.prntf (_STRACE_SYSCALL, "%s:%d seterrno: %d (%s) -> %d",
+		      file, line, code, errmap[i].s, errmap[i].e);
+      set_errno (errmap[i].e);
+    }
+  else
+    {
+      if (strace.active)
+	strace.prntf (_STRACE_SYSCALL, "%s:%d seterrno: unknown error %d", file, line, code);
+      set_errno (EACCES);
+    }
 }
 
 /* seterrno: Set `errno' based on GetLastError (). */
-void __stdcall
+void
 seterrno (const char *file, int line)
 {
   seterrno_from_win_error (file, line, GetLastError ());
@@ -149,8 +143,7 @@ seterrno (const char *file, int line)
 
 extern char *_user_strerror _PARAMS ((int));
 
-extern "C" {
-const NO_COPY char __declspec(dllexport) * const _sys_errlist[]=
+extern const char __declspec(dllexport) * const _sys_errlist[]=
 {
 /*      NOERROR 0       */ "No error",
 /*	EPERM 1		*/ "Not super-user",
@@ -260,11 +253,11 @@ const NO_COPY char __declspec(dllexport) * const _sys_errlist[]=
 /* ENOBUFS 105 */ "No buffer space available",
 /* EAFNOSUPPORT 106 */ "Address family not supported by protocol",
 /* EPROTOTYPE 107 */ "Protocol wrong type for transport endpoint",
-/* ENOTSOCK 108 */  "Socket operation on non-socket",
+/* ENOTSOCK 108 */  "Socket operation on non-socket"
 /* ENOPROTOOPT 109 */ "Protocol not available",
 /* ESHUTDOWN 110 */ "Cannot send after transport endpoint shutdown",
 /* ECONNREFUSED 111 */ "Connection refused",
-/* EADDRINUSE 112 */ "Address already in use",
+/* EADDRINUSE 112 */ "Address already in use"
 /* ECONNABORTED 113 */ "Connection aborted",
 /* ENETUNREACH 114 */ "Network is unreachable",
 /* ENETDOWN 115 */ "Network is down",
@@ -288,12 +281,11 @@ const NO_COPY char __declspec(dllexport) * const _sys_errlist[]=
 /* ESTALE 133 */ "Stale NFS file handle",
 /* ENOTSUP 134 */   "134",
 /* ENOMEDIUM 135 */ "no medium",
-/* ENOSHARE 136 */   "No such host or network path",
-/* ECASECLASH 137 */ "Filename exists with different case"
+/* ENOSHARE 136 */   "No such host or network path"
 };
 
-extern int const NO_COPY __declspec(dllexport) _sys_nerr = sizeof (_sys_errlist) / sizeof (_sys_errlist[0]);
-};
+int __declspec(dllexport) _sys_nerr =
+  sizeof (_sys_errlist) / sizeof (_sys_errlist[0]);
 
 /* FIXME: Why is strerror() a long switch and not just:
 	return sys_errlist[errnum];
@@ -341,7 +333,7 @@ strerror (int errnum)
       error = "No children";
       break;
     case EAGAIN:
-      error = "Resource temporarily unavailable";
+      error = "No more processes";
       break;
     case ENOMEM:
       error = "Not enough memory";
@@ -665,9 +657,6 @@ strerror (int errnum)
     case ENOSHARE:
       error = "No such host or network path";
       break;
-    case ECASECLASH:
-      error = "Filename exists with different case";
-      break;
     default:
 #ifdef _MT_SAFE
       char *buf= _reent_winsup()->_strerror_buf;
@@ -683,3 +672,4 @@ strerror (int errnum)
      include files. */
   return (char *) error;
 }
+

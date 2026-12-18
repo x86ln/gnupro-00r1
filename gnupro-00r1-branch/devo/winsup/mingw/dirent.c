@@ -8,10 +8,10 @@
  * Updated by Jeremy Bettis <jeremy@hksys.com>
  * Significantly revised and rewinddir, seekdir and telldir added by Colin
  * Peters <colin@fu.is.saga-u.ac.jp>
- *	
- * $Revision: 1.6.6.1 $
- * $Author: release $
- * $Date: 2003/02/04 03:02:13 $
+ *
+ * $Revision: 1.6 $
+ * $Author: cgf $
+ * $Date: 2000/06/22 19:09:50 $
  *
  */
 
@@ -20,11 +20,9 @@
 #include <string.h>
 #include <io.h>
 #include <direct.h>
+#include <sys/stat.h>
 
 #include <dirent.h>
-
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h> /* for GetFileAttributes */
 
 #define SUFFIX	"*"
 #define	SLASH	"\\"
@@ -35,12 +33,12 @@
  * Returns a pointer to a DIR structure appropriately filled in to begin
  * searching a directory.
  */
-DIR * 
+DIR *
 opendir (const char *szPath)
 {
   DIR *nd;
-  unsigned int rc;
-	
+  struct _stat statDir;
+
   errno = 0;
 
   if (!szPath)
@@ -56,16 +54,15 @@ opendir (const char *szPath)
     }
 
   /* Attempt to determine if the given path really is a directory. */
-  rc = GetFileAttributes(szPath);
-  if (rc == -1)
+  if (_stat (szPath, &statDir))
     {
-      /* call GetLastError for more error info */
-      errno = ENOENT;
+      /* Error, stat should have set an error value. */
       return (DIR *) 0;
     }
-  if (!(rc & FILE_ATTRIBUTE_DIRECTORY))
+
+  if (!S_ISDIR (statDir.st_mode))
     {
-      /* Error, entry exists but not a directory. */
+      /* Error, stat reports not a directory. */
       errno = ENOTDIR;
       return (DIR *) 0;
     }
@@ -152,7 +149,7 @@ readdir (DIR * dirp)
       /* Start the search */
       dirp->dd_handle = _findfirst (dirp->dd_name, &(dirp->dd_dta));
 
-  	  if (dirp->dd_handle == -1)
+      if (dirp->dd_handle == -1)
 	{
 	  /* Whoops! Seems there are no files in that
 	   * directory. */

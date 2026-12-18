@@ -1,6 +1,6 @@
 /* ntea.cc: code for manipulating NTEA information
 
-   Copyright 1997, 1998, 2000, 2001 Red Hat, Inc.
+   Copyright 1997, 1998, 2000 Cygnus Solutions.
 
    Written by Sergey S. Okhapkin (sos@prospect.com.ru)
 
@@ -10,13 +10,13 @@ This software is a copyrighted work licensed under the terms of the
 Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
 details. */
 
-#include "winsup.h"
+#include <winsup.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include "security.h"
+#include <string.h>
 
 /* Default to not using NTEA information */
-BOOL allow_ntea;
+BOOL allow_ntea = FALSE;
 
 /*
 From Windows NT DDK:
@@ -85,6 +85,10 @@ BOOL NTWriteEA(const char *file, const char *attrname, char *buf, int len);
 int __stdcall
 NTReadEA (const char *file, const char *attrname, char *attrbuf, int len)
 {
+    /* return immediately if NTEA usage is turned off */
+    if (! allow_ntea)
+      return FALSE;
+
     HANDLE hFileSource;
     int eafound = 0;
     PFILE_FULL_EA_INFORMATION ea, sea;
@@ -250,8 +254,12 @@ NTReadEARaw (HANDLE hFileSource, int *len)
  */
 
 BOOL __stdcall
-NTWriteEA (const char *file, const char *attrname, const char *buf, int len)
+NTWriteEA (const char *file, const char *attrname, char *buf, int len)
 {
+  /* return immediately if NTEA usage is turned off */
+  if (! allow_ntea)
+    return TRUE;
+
   HANDLE hFileSource;
   WIN32_STREAM_ID StreamId;
   DWORD dwBytesWritten;

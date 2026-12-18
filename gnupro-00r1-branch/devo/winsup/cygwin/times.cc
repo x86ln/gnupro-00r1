@@ -1,6 +1,6 @@
 /* times.cc
 
-   Copyright 1996, 1997, 1998, 1999, 2000, 2001, 2002 Red Hat, Inc.
+   Copyright 1996, 1997, 1998, 1999, 2000 Cygnus Solutions.
 
 This file is part of Cygwin.
 
@@ -8,7 +8,10 @@ This software is a copyrighted work licensed under the terms of the
 Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
 details. */
 
-#include "winsup.h"
+/* Hide definitions from the library since they contain the
+   "dllimport" attribute. */
+#define _timezone dummy_timezone
+#define _daylight dummy_daylight
 #include <time.h>
 #include <sys/times.h>
 #include <sys/timeb.h>
@@ -16,16 +19,14 @@ details. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <errno.h>
-#include "cygerrno.h"
-#include "perprocess.h"
-#include "security.h"
-#include "fhandler.h"
-#include "path.h"
-#include "sync.h"
-#include "sigproc.h"
-#include "pinfo.h"
+#include "winsup.h"
 
-#define FACTOR (0x19db1ded53e8000LL)
+#undef _timezone
+#undef _daylight
+extern time_t _timezone;
+extern int _daylight;
+
+#define FACTOR (0x19db1ded53ea710LL)
 #define NSPERSEC 10000000LL
 
 static void __stdcall timeval_to_filetime (timeval *time, FILETIME *out);
@@ -52,21 +53,18 @@ times (struct tms * buf)
 {
   FILETIME creation_time, exit_time, kernel_time, user_time;
 
-  if (check_null_invalid_struct_errno (buf))
-    return ((clock_t) -1);
-
   DWORD ticks = GetTickCount ();
   /* Ticks is in milliseconds, convert to our ticks. Use long long to prevent
      overflow. */
   clock_t tc = (clock_t) ((long long) ticks * CLOCKS_PER_SEC / 1000);
-  if (wincap.has_get_process_times ())
+  if (os_being_run == winNT)
     {
       GetProcessTimes (hMainProc, &creation_time, &exit_time,
 		       &kernel_time, &user_time);
 
       syscall_printf ("ticks %d, CLOCKS_PER_SEC %d", ticks, CLOCKS_PER_SEC);
       syscall_printf ("user_time %d, kernel_time %d, creation_time %d, exit_time %d",
-		      user_time, kernel_time, creation_time, exit_time);
+	    	   user_time, kernel_time, creation_time, exit_time);
       buf->tms_stime = __to_clock_t (&kernel_time, 0);
       buf->tms_utime = __to_clock_t (&user_time, 0);
       timeval_to_filetime (&myself->rusage_children.ru_stime, &kernel_time);
@@ -96,29 +94,10 @@ _times (struct tms * buf)
 
 /* settimeofday: BSD */
 extern "C" int
-settimeofday (const struct timeval *tv, const struct timezone *tz)
+settimeofday (const struct timeval *, const struct timezone *)
 {
-  SYSTEMTIME st;
-  struct tm *ptm;
-  int res;
-
-  tz = tz;			/* silence warning about unused variable */
-
-  ptm = gmtime(&tv->tv_sec);
-  st.wYear	   = ptm->tm_year + 1900;
-  st.wMonth	   = ptm->tm_mon + 1;
-  st.wDayOfWeek    = ptm->tm_wday;
-  st.wDay	   = ptm->tm_mday;
-  st.wHour	   = ptm->tm_hour;
-  st.wMinute       = ptm->tm_min;
-  st.wSecond       = ptm->tm_sec;
-  st.wMilliseconds = tv->tv_usec / 1000;
-
-  res = !SetSystemTime(&st);
-
-  syscall_printf ("%d = settimeofday (%x, %x)", res, tv, tz);
-
-  return res;
+  set_errno (ENOSYS);
+  return -1;
 }
 
 /* timezone: standards? */
@@ -126,7 +105,7 @@ extern "C" char *
 timezone ()
 {
 #ifdef _MT_SAFE
-  char *b=_reent_winsup()->timezone_buf;
+  char *b=_reent_winsup()->_b;
 #else
   static NO_COPY char b[20] = {0};
 #endif
@@ -157,9 +136,12 @@ gettimeofday (struct timeval *p, struct timezone *z)
 
   if (p != NULL)
     {
+      SYSTEMTIME t;
       FILETIME f;
 
-      GetSystemTimeAsFileTime (&f);
+      GetSystemTime (&t);
+      if (! SystemTimeToFileTime (&t, &f))
+        res = -1;
       totimeval (p, &f, 0, 1);
     }
 
@@ -190,12 +172,12 @@ genf ()
   FILETIME f;
   s.wYear = 1970;
   s.wMonth = 1;
-  s.wDayOfWeek = 4;
+  s.wDayOfWeek = 5;
   s.wDay = 1;
   s.wHour = 0;
   s.wMinute = 0;
   s.wSecond = 0;
-  s.wMilliseconds = 0;
+  s.wMilliseconds = 1;
   SystemTimeToFileTime (&s, &f);
 
   small_printf ("FILE TIME is %08x%08x\n",
@@ -244,11 +226,6 @@ to_time_t (FILETIME *ptr)
 
   long rem;
   long long x = ((long long) ptr->dwHighDateTime << 32) + ((unsigned)ptr->dwLowDateTime);
-
-  /* pass "no time" as epoch */
-  if (x == 0)
-    return 0;
-
   x -= FACTOR;			/* number of 100ns between 1601 and 1970 */
   rem = x % ((long long)NSPERSEC);
   rem += (NSPERSEC / 2);
@@ -462,11 +439,8 @@ utimes (const char *path, struct timeval *tvp)
 
   /* MSDN suggests using FILE_FLAG_BACKUP_SEMANTICS for accessing
      the times of directories.  FIXME: what about Win95??? */
-  /* Note: It's not documented in MSDN that FILE_WRITE_ATTRIBUTES is
-     sufficient to change the timestamps... */
   HANDLE h = CreateFileA (win32.get_win32 (),
-			  wincap.has_specific_access_rights () ?
-			  FILE_WRITE_ATTRIBUTES : GENERIC_WRITE,
+			  GENERIC_WRITE,
 			  FILE_SHARE_READ | FILE_SHARE_WRITE,
 			  &sec_none_nih,
 			  OPEN_EXISTING,
@@ -475,7 +449,8 @@ utimes (const char *path, struct timeval *tvp)
 
   if (h == INVALID_HANDLE_VALUE)
     {
-      if (win32.isdir ())
+      if ((res = GetFileAttributes (win32.get_win32 ())) != -1 &&
+		(res & FILE_ATTRIBUTE_DIRECTORY))
 	{
 	  /* What we can do with directories more? */
 	  res = 0;

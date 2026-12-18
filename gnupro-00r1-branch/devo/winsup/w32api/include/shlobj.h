@@ -15,20 +15,19 @@ extern "C" {
 #define BIF_DONTGOBELOWDOMAIN 2
 #define BIF_STATUSTEXT 4
 #define BIF_RETURNFSANCESTORS 8
-#define BIF_EDITBOX 16
-#define BIF_VALIDATE 32
-#define BIF_NEWDIALOGSTYLE 64
-#define BIF_BROWSEINCLUDEURLS 128
-#define BIF_USENEWUI ( BIF_EDITBOX | BIF_NEWDIALOGSTYLE )
 #define BIF_BROWSEFORCOMPUTER 0x1000
 #define BIF_BROWSEFORPRINTER 0x2000
-#define BIF_BROWSEINCLUDEFILES 0x4000
-#define BIF_SHAREABLE 0x8000
 #define BFFM_INITIALIZED 1
 #define BFFM_SELCHANGED 2
 #define BFFM_SETSTATUSTEXT (WM_USER + 100)
 #define BFFM_ENABLEOK (WM_USER + 101)
 #define BFFM_SETSELECTION (WM_USER + 102)
+#define CMIC_MASK_HOTKEY	SEE_MASK_HOTKEY
+#define CMIC_MASK_ICON	SEE_MASK_ICON
+#define CMIC_MASK_FLAG_NO_UI	SEE_MASK_FLAG_NO_UI
+#define CMDSTR_NEWFOLDER	"NewFolder"
+#define CMDSTR_VIEWLIST	"ViewList"
+#define CMDSTR_VIEWDETAILS	"ViewDetails"
 #define DVASPECT_SHORTNAME 2
 #define SHARD_PIDL	1
 #define SHARD_PATH	2
@@ -107,11 +106,10 @@ extern "C" {
 #define SHDID_NET_RESTOFNET	16
 #define SHDID_NET_OTHER	17
 #ifndef REGSTR_PATH_EXPLORER
-#define REGSTR_PATH_EXPLORER	TEXT("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer")
+#define REGSTR_PATH_EXPLORER	"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer"
 #endif
-#define REGSTR_PATH_SPECIAL_FOLDERS	REGSTR_PATH_EXPLORER TEXT("\\Shell Folders")
+#define REGSTR_PATH_SPECIAL_FOLDERS	REGSTR_PATH_EXPLORER "\\Shell Folders"
 #define CSIDL_DESKTOP	0
-#define CSIDL_INTERNET  1
 #define CSIDL_PROGRAMS	2
 #define CSIDL_CONTROLS	3
 #define CSIDL_PRINTERS	4
@@ -132,51 +130,27 @@ extern "C" {
 #define CSIDL_COMMON_PROGRAMS	23
 #define CSIDL_COMMON_STARTUP	24
 #define CSIDL_COMMON_DESKTOPDIRECTORY	25
-#define CSIDL_APPDATA   26
-#define CSIDL_PRINTHOOD 27
-#define CSIDL_ALTSTARTUP    29
 #define CSIDL_COMMON_ALTSTARTUP	30
 #define CSIDL_COMMON_FAVORITES	31
-#define CSIDL_INTERNET_CACHE   32
-#define CSIDL_COOKIES	33
-#define CSIDL_HISTORY	34
-#define CFSTR_SHELLIDLIST	TEXT("Shell IDList Array")
-#define CFSTR_SHELLIDLISTOFFSET	TEXT("Shell Object Offsets")
-#define CFSTR_NETRESOURCES	TEXT("Net Resource")
-#define CFSTR_FILEDESCRIPTOR	TEXT("FileGroupDescriptor")
-#define CFSTR_FILECONTENTS	TEXT("FileContents")
-#define CFSTR_FILENAME	TEXT("FileName")
-#define CFSTR_PRINTERGROUP	TEXT("PrinterFriendlyName")
-#define CFSTR_FILENAMEMAP	TEXT("FileNameMap")
-#define CFSTR_INDRAGLOOP	TEXT("InShellDragLoop")
-#define CFSTR_PASTESUCCEEDED	TEXT("Paste Succeeded")
-#define CFSTR_PERFORMEDDROPEFFECT	TEXT("Performed DropEffect")
-#define CFSTR_PREFERREDDROPEFFECT	TEXT("Preferred DropEffect")
-#define CFSTR_SHELLURL	TEXT("UniformResourceLocator")
+#define CFSTR_SHELLIDLIST	"Shell IDList Array"
+#define CFSTR_SHELLIDLISTOFFSET	"Shell Object Offsets"
+#define CFSTR_NETRESOURCES	"Net Resource"
+#define CFSTR_FILEDESCRIPTOR	"FileGroupDescriptor"
+#define CFSTR_FILECONTENTS	"FileContents"
+#define CFSTR_FILENAME	"FileName"
+#define CFSTR_PRINTERGROUP	"PrinterFriendlyName"
+#define CFSTR_FILENAMEMAP	"FileNameMap"
 #define CMF_NORMAL	0
 #define CMF_DEFAULTONLY	1
 #define CMF_VERBSONLY	2
 #define CMF_EXPLORE	4
 #define CMF_RESERVED	0xffff0000
-#define GCS_VERBA        0
-#define GCS_HELPTEXTA    1
-#define GCS_VALIDATEA    2
-#define GCS_VERBW        4
-#define GCS_HELPTEXTW    5
-#define GCS_VALIDATEW    6
-#define GCS_UNICODE      4
-#ifdef UNICODE
-#define GCS_VERB        GCS_VERBW
-#define GCS_HELPTEXT    GCS_HELPTEXTW
-#define GCS_VALIDATE    GCS_VALIDATEW
-#else
-#define GCS_VERB        GCS_VERBA
-#define GCS_HELPTEXT    GCS_HELPTEXTA
-#define GCS_VALIDATE    GCS_VALIDATEA
-#endif
-#define CMDSTR_NEWFOLDER	TEXT("NewFolder")
-#define CMDSTR_VIEWLIST		TEXT("ViewList")
-#define CMDSTR_VIEWDETAILS	TEXT("ViewDetails")
+#define GCS_VERB	0
+#define GCS_HELPTEXT	1
+#define GCS_VALIDATE	2
+#define CMDSTR_NEWFOLDER	"NewFolder"
+#define CMDSTR_VIEWLIST	"ViewList"
+#define CMDSTR_VIEWDETAILS	"ViewDetails"
 #define CMIC_MASK_HOTKEY	SEE_MASK_HOTKEY
 #define CMIC_MASK_ICON	SEE_MASK_ICON
 #define CMIC_MASK_FLAG_NO_UI	SEE_MASK_FLAG_NO_UI
@@ -259,7 +233,7 @@ typedef struct _ITEMIDLIST {
 } ITEMIDLIST,*LPITEMIDLIST;
 typedef const ITEMIDLIST *LPCITEMIDLIST;
 typedef int (CALLBACK* BFFCALLBACK)(HWND,UINT,LPARAM,LPARAM);
-typedef struct _browseinfoA {
+typedef struct _browseinfo {
 	HWND	hwndOwner;
 	LPCITEMIDLIST	pidlRoot;
 	LPSTR	pszDisplayName;
@@ -268,17 +242,7 @@ typedef struct _browseinfoA {
 	BFFCALLBACK	lpfn;
 	LPARAM	lParam;
 	int	iImage;
-} BROWSEINFOA,*PBROWSEINFOA,*LPBROWSEINFOA;
-typedef struct _browseinfoW {
-	HWND	hwndOwner;
-	LPCITEMIDLIST	pidlRoot;
-	LPWSTR	pszDisplayName;
-	LPCWSTR	lpszTitle;
-	UINT	ulFlags;
-	BFFCALLBACK	lpfn;
-	LPARAM	lParam;
-	int	iImage;
-} BROWSEINFOW,*PBROWSEINFOW,*LPBROWSEINFOW;
+} BROWSEINFO,*PBROWSEINFO,*LPBROWSEINFO;
 typedef struct _CMInvokeCommandInfo {
 	DWORD cbSize;
 	DWORD fMask;
@@ -308,7 +272,7 @@ typedef enum tagSHCONTF {
 } SHCONTF;
 typedef struct _STRRET {
 	UINT uType;
-	_ANONYMOUS_UNION union {
+	union {
 		LPWSTR pOleStr;
 		UINT uOffset;
 		char cStr[MAX_PATH];
@@ -338,12 +302,7 @@ typedef struct _FILEGROUPDESCRIPTOR {
 typedef enum {
 	SLR_NO_UI=1,
 	SLR_ANY_MATCH=2,
-	SLR_UPDATE=4,
-	SLR_NOUPDATE=8,
-	SLR_NOSEARCH=16,
-	SLR_NOTRACK=32,
-	SLR_NOLINKINFO=64,
-	SLR_INVOKE_MSI=128
+	SLR_UPDATE=4
 } SLR_FLAGS;
 typedef enum {
 	SLGP_SHORTPATH=1,
@@ -445,7 +404,7 @@ typedef IShellPropSheetExt *LPSHELLPROPSHEETEXT;
 
 #undef INTERFACE
 #define INTERFACE IExtractIcon
-DECLARE_INTERFACE_(IExtractIcon, IUnknown)  /* exic */
+DECLARE_INTERFACE_(IExtractIcon, IUnknown)  // exic
 {
 	STDMETHOD(QueryInterface)(THIS_ REFIID,PVOID*) PURE;
 	STDMETHOD_(ULONG,AddRef)(THIS) PURE;
@@ -712,16 +671,14 @@ DECLARE_INTERFACE_(IShellIcon,IUnknown)
 typedef IShellIcon *LPSHELLICON;
 
 void WINAPI SHAddToRecentDocs(UINT,PCVOID);
-LPITEMIDLIST WINAPI SHBrowseForFolderA(PBROWSEINFOA);
-LPITEMIDLIST WINAPI SHBrowseForFolderW(PBROWSEINFOW);
+LPITEMIDLIST WINAPI SHBrowseForFolder(PBROWSEINFO);
 void WINAPI SHChangeNotify(LONG,UINT,PCVOID,PCVOID);
 HRESULT WINAPI SHGetDataFromIDListA(LPSHELLFOLDER,LPCITEMIDLIST,int,PVOID,int);
 HRESULT WINAPI SHGetDataFromIDListW(LPSHELLFOLDER,LPCITEMIDLIST,int,PVOID,int);
 HRESULT WINAPI SHGetDesktopFolder(LPSHELLFOLDER*);
 HRESULT WINAPI SHGetInstanceExplorer(LPUNKNOWN);
 HRESULT WINAPI SHGetMalloc(LPMALLOC*);
-BOOL WINAPI SHGetPathFromIDListA(LPCITEMIDLIST,LPSTR);
-BOOL WINAPI SHGetPathFromIDListW(LPCITEMIDLIST,LPWSTR);
+BOOL WINAPI SHGetPathFromIDList(LPCITEMIDLIST,LPSTR);
 HRESULT WINAPI SHGetSpecialFolderLocation(HWND,int,LPITEMIDLIST*);
 HRESULT WINAPI SHLoadInProc(REFCLSID);
 /* FIXME/TODO: Only valid for _WIN32_IE >= 400? */
@@ -731,19 +688,13 @@ BOOL WINAPI SHGetSpecialFolderPathW(HWND,LPSTR,int,BOOL);
 #ifdef UNICODE
 typedef IShellExecuteHookW IShellExecuteHook;
 typedef IShellLinkW IShellLink;
-typedef BROWSEINFOW BROWSEINFO,*PBROWSEINFO,*LPBROWSEINFO;
-#define SHBrowseForFolder SHBrowseForFolderW
 #define SHGetDataFromIDList SHGetDataFromIDListW
-#define SHGetPathFromIDList SHGetPathFromIDListW
 /* FIXME/TODO: Only valid for _WIN32_IE >= 400? */
 #define SHGetSpecialFolderPath SHGetSpecialFolderPathW
 #else
 typedef IShellExecuteHookA IShellExecuteHook;
 typedef IShellLinkA IShellLink;
-typedef BROWSEINFOA BROWSEINFO,*PBROWSEINFO,*LPBROWSEINFO;
-#define SHBrowseForFolder SHBrowseForFolderA
 #define SHGetDataFromIDList SHGetDataFromIDListA
-#define SHGetPathFromIDList SHGetPathFromIDListA
 /* FIXME/TODO: Only valid for _WIN32_IE >= 400? */
 #define SHGetSpecialFolderPath SHGetSpecialFolderPathA
 #endif

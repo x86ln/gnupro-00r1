@@ -1,6 +1,6 @@
 /* shared.cc: shared data area support.
 
-   Copyright 1996, 1997, 1998, 1999, 2000, 2001 Red Hat, Inc.
+   Copyright 1996, 1997, 1998, 1999, 2000 Cygnus Solutions.
 
 This file is part of Cygwin.
 
@@ -8,30 +8,20 @@ This software is a copyrighted work licensed under the terms of the
 Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
 details. */
 
-#include "winsup.h"
 #include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <grp.h>
 #include <pwd.h>
-#include <errno.h>
-#include "sync.h"
-#include "sigproc.h"
-#include "pinfo.h"
-#include "security.h"
-#include "fhandler.h"
-#include "path.h"
-#include "dtable.h"
-#include "cygerrno.h"
-#include "cygheap.h"
-#include "heap.h"
-#include "shared_info_magic.h"
-#include "registry.h"
-#include "cygwin_version.h"
+#include "winsup.h"
+
+#define SHAREDVER (unsigned)(cygwin_version.api_major << 16 | \
+		   cygwin_version.api_minor)
 
 shared_info NO_COPY *cygwin_shared = NULL;
-mount_info NO_COPY *mount_table = NULL;
-HANDLE cygwin_mount_h;
+
+/* The handle of the shared data area.  */
+HANDLE cygwin_shared_h = NULL;
 
 /* General purpose security attribute objects for global use. */
 SECURITY_ATTRIBUTES NO_COPY sec_none;
@@ -43,16 +33,27 @@ char * __stdcall
 shared_name (const char *str, int num)
 {
   static NO_COPY char buf[MAX_PATH] = {0};
-  extern bool _cygwin_testing;
+  char envbuf[6];
 
   __small_sprintf (buf, "%s.%s.%d", cygwin_version.shared_id, str, num);
-  if (!_cygwin_testing)
-    strcat (buf, cygwin_version.dll_build_date);
+  if (GetEnvironmentVariable("CYGWIN_TESTING", envbuf, 5))
+    strcat(buf, cygwin_version.dll_build_date);
   return buf;
 }
 
+/* Open the shared memory map.  */
+static void __stdcall
+open_shared_file_map ()
+{
+  cygwin_shared = (shared_info *) open_shared ("shared",
+					       cygwin_shared_h,
+					       sizeof (*cygwin_shared),
+					       (void *)0xa000000);
+  ProtectHandle (cygwin_shared);
+}
+
 void * __stdcall
-open_shared (const char *name, int n, HANDLE &shared_h, DWORD size, void *addr)
+open_shared (const char *name, HANDLE &shared_h, DWORD size, void *addr)
 {
   void *shared;
 
@@ -63,12 +64,12 @@ open_shared (const char *name, int n, HANDLE &shared_h, DWORD size, void *addr)
 	mapname = NULL;
       else
 	{
-	  mapname = shared_name (name, n);
+	  mapname = shared_name (name, 0);
 	  shared_h = OpenFileMappingA (FILE_MAP_READ | FILE_MAP_WRITE,
 				       TRUE, mapname);
 	}
       if (!shared_h &&
-	  !(shared_h = CreateFileMappingA (INVALID_HANDLE_VALUE,
+	  !(shared_h = CreateFileMappingA ((HANDLE) 0xffffffff,
 					   &sec_all,
 					   PAGE_READWRITE,
 					   0,
@@ -86,13 +87,13 @@ open_shared (const char *name, int n, HANDLE &shared_h, DWORD size, void *addr)
       /* Probably win95, so try without specifying the address.  */
       shared = (shared_info *) MapViewOfFileEx (shared_h,
 				       FILE_MAP_READ|FILE_MAP_WRITE,
-				       0, 0, 0, 0);
+				       0,0,0,0);
     }
 
   if (!shared)
-    api_fatal ("MapViewOfFileEx '%s'(%p), %E.  Terminating.", name, shared_h);
+    api_fatal ("MapViewOfFileEx, %E.  Terminating.");
 
-  debug_printf ("name %s, shared %p (wanted %p), h %p", name, shared, addr, shared_h);
+  debug_printf ("name %s, shared %p, h %p", name, shared, shared_h);
 
   /* FIXME: I couldn't find anywhere in the documentation a note about
      whether the memory is initialized to zero.  The code assumes it does
@@ -103,116 +104,76 @@ open_shared (const char *name, int n, HANDLE &shared_h, DWORD size, void *addr)
 void
 shared_info::initialize ()
 {
-  if (version)
+  /* Ya, Win32 provides a way for a dll to watch when it's first loaded.
+     We may eventually want to use it but for now we have this.  */
+  if (inited)
     {
-      if (version != SHARED_VERSION_MAGIC)
-	multiple_cygwin_problem ("shared", version, SHARED_VERSION);
-      else if (cb != SHARED_INFO_CB)
-	multiple_cygwin_problem ("shared size", cb, SHARED_INFO_CB);
+      if (inited != SHAREDVER)
+	api_fatal ("Shared region version mismatch.  Version %x != %x.\n"
+		   "Are you using multiple versions of cygwin1.dll?\n"
+		   "Run 'cygcheck -r -s -v' to find out.",
+		   inited, SHAREDVER);
       return;
     }
+
+  /* Initialize the mount table.  */
+  mount.init ();
+
+  /* Initialize the process table.  */
+  p.init ();
 
   /* Initialize the queue of deleted files.  */
   delqueue.init ();
 
   /* Initialize tty table.  */
   tty.init ();
-  version = SHARED_VERSION_MAGIC;
-  cb = sizeof (*this);
-  if (cb != SHARED_INFO_CB)
-    system_printf ("size of shared memory region changed from %u to %u",
-		   SHARED_INFO_CB, cb);
+
+  /* Fetch misc. registry entries.  */
+
+  reg_key reg (KEY_READ, NULL);
+
+  /* Note that reserving a huge amount of heap space does not result in
+  swapping since we are not committing it. */
+  /* FIXME: We should not be restricted to a fixed size heap no matter
+  what the fixed size is. */
+
+  heap_chunk_in_mb = reg.get_int ("heap_chunk_in_mb", 128);
+  if (heap_chunk_in_mb < 4)
+    {
+      heap_chunk_in_mb = 4;
+      reg.set_int ("heap_chunk_in_mb", heap_chunk_in_mb);
+    }
+
+  inited = SHAREDVER;
 }
 
 void __stdcall
-memory_init ()
+shared_init ()
 {
-  /* Initialize general shared memory */
-  HANDLE shared_h = cygheap ? cygheap->shared_h : NULL;
-  cygwin_shared = (shared_info *) open_shared ("shared",
-					       CYGWIN_VERSION_SHARED_DATA,
-					       shared_h,
-					       sizeof (*cygwin_shared),
-					       cygwin_shared_address);
+  open_shared_file_map ();
 
   cygwin_shared->initialize ();
-
-  /* Allocate memory for the per-user mount table */
-  char user_name[UNLEN + 1];
-  DWORD user_name_len = UNLEN + 1;
-
-  if (!GetUserName (user_name, &user_name_len))
-    strcpy (user_name, "unknown");
-
-  /* Initialize the Cygwin heap, if necessary */
-  if (!cygheap)
-    {
-      cygheap_init ();
-      cygheap->user.set_name (user_name);
-    }
-
-  cygheap->shared_h = shared_h;
-  ProtectHandle (cygheap->shared_h);
-
-  heap_init ();
-  mount_table = (mount_info *) open_shared (user_name, MOUNT_VERSION,
-					    cygwin_mount_h,
-					    sizeof (mount_info), 0);
-  debug_printf ("opening mount table for '%s' at %p", cygheap->user.name (),
-		mount_table_address);
-  ProtectHandle (cygwin_mount_h);
-  debug_printf ("mount table version %x at %p", mount_table->version, mount_table);
-
-  /* Initialize the Cygwin per-user mount table, if necessary */
-  if (!mount_table->version)
-    {
-      mount_table->version = MOUNT_VERSION_MAGIC;
-      debug_printf ("initializing mount table");
-      mount_table->cb = sizeof (*mount_table);
-      if (mount_table->cb != MOUNT_INFO_CB)
-	system_printf ("size of mount table region changed from %u to %u",
-		       MOUNT_INFO_CB, mount_table->cb);
-      mount_table->init ();	/* Initialize the mount table.  */
-    }
-  else if (mount_table->version != MOUNT_VERSION_MAGIC)
-    multiple_cygwin_problem ("mount", mount_table->version, MOUNT_VERSION);
-  else if (mount_table->cb !=  MOUNT_INFO_CB)
-    multiple_cygwin_problem ("mount table size", mount_table->cb, MOUNT_INFO_CB);
-
 }
 
 void __stdcall
 shared_terminate ()
 {
-  if (cygheap->shared_h)
-    ForceCloseHandle (cygheap->shared_h);
-  if (cygwin_mount_h)
-    ForceCloseHandle (cygwin_mount_h);
+  if (cygwin_shared_h)
+    ForceCloseHandle (cygwin_shared_h);
 }
 
 unsigned
 shared_info::heap_chunk_size ()
 {
-  if (!heap_chunk_in_mb)
-    {
-      /* Fetch misc. registry entries.  */
-
-      reg_key reg (KEY_READ, NULL);
-
-      /* Note that reserving a huge amount of heap space does not result in
-      the use of swap since we are not committing it. */
-      /* FIXME: We should not be restricted to a fixed size heap no matter
-      what the fixed size is. */
-
-      heap_chunk_in_mb = reg.get_int ("heap_chunk_in_mb", 256);
-      if (heap_chunk_in_mb < 4)
-	{
-	  heap_chunk_in_mb = 4;
-	  reg.set_int ("heap_chunk_in_mb", heap_chunk_in_mb);
-	}
-    }
-
   return heap_chunk_in_mb << 20;
+}
+
+/* For apps that wish to access the shared data.  */
+
+shared_info *
+cygwin_getshared ()
+{
+  return cygwin_shared;
 }
 
 /*
@@ -236,6 +197,10 @@ get_null_sd ()
   return null_sdp;
 }
 
+extern PSID get_admin_sid ();
+extern PSID get_system_sid ();
+extern PSID get_creator_owner_sid ();
+
 PSECURITY_ATTRIBUTES __stdcall
 sec_user (PVOID sa_buf, PSID sid2, BOOL inherit)
 {
@@ -244,58 +209,59 @@ sec_user (PVOID sa_buf, PSID sid2, BOOL inherit)
 
   PSECURITY_ATTRIBUTES psa = (PSECURITY_ATTRIBUTES) sa_buf;
   PSECURITY_DESCRIPTOR psd = (PSECURITY_DESCRIPTOR)
-			     ((char *) sa_buf + sizeof (*psa));
+                             ((char *) sa_buf + sizeof (*psa));
   PACL acl = (PACL) ((char *) sa_buf + sizeof (*psa) + sizeof (*psd));
 
-  cygsid sid;
+  char sid_buf[MAX_SID_LEN];
+  PSID sid = (PSID) sid_buf;
 
-  if (cygheap->user.sid ())
-    sid = cygheap->user.sid ();
-  else if (! lookup_name (getlogin (), cygheap->user.logsrv (), sid))
+  if (myself->psid)
+    CopySid (MAX_SID_LEN, sid, myself->psid);
+  else if (! lookup_name (getlogin (), myself->logsrv, sid))
     return inherit ? &sec_none_nih : &sec_none;
 
   size_t acl_len = sizeof (ACL)
-		   + 4 * (sizeof (ACCESS_ALLOWED_ACE) - sizeof (DWORD))
-		   + GetLengthSid (sid)
-		   + GetLengthSid (well_known_admins_sid)
-		   + GetLengthSid (well_known_system_sid)
-		   + GetLengthSid (well_known_creator_owner_sid);
+                   + 4 * (sizeof (ACCESS_ALLOWED_ACE) - sizeof (DWORD))
+                   + GetLengthSid (sid)
+                   + GetLengthSid (get_admin_sid ())
+                   + GetLengthSid (get_system_sid ())
+                   + GetLengthSid (get_creator_owner_sid ());
   if (sid2)
     acl_len += sizeof (ACCESS_ALLOWED_ACE) - sizeof (DWORD)
-	       + GetLengthSid (sid2);
+               + GetLengthSid (sid2);
 
   if (! InitializeAcl (acl, acl_len, ACL_REVISION))
-    debug_printf ("InitializeAcl %E");
+    debug_printf("InitializeAcl %E");
 
   if (! AddAccessAllowedAce (acl, ACL_REVISION,
-			     SPECIFIC_RIGHTS_ALL | STANDARD_RIGHTS_ALL,
-			     sid))
-    debug_printf ("AddAccessAllowedAce(%s) %E", getlogin ());
+                             SPECIFIC_RIGHTS_ALL | STANDARD_RIGHTS_ALL,
+                             sid))
+    debug_printf("AddAccessAllowedAce(%s) %E", getlogin());
 
   if (! AddAccessAllowedAce (acl, ACL_REVISION,
-			     SPECIFIC_RIGHTS_ALL | STANDARD_RIGHTS_ALL,
-			     well_known_admins_sid))
-    debug_printf ("AddAccessAllowedAce(admin) %E");
+                             SPECIFIC_RIGHTS_ALL | STANDARD_RIGHTS_ALL,
+                             get_admin_sid ()))
+    debug_printf("AddAccessAllowedAce(admin) %E");
 
   if (! AddAccessAllowedAce (acl, ACL_REVISION,
-			     SPECIFIC_RIGHTS_ALL | STANDARD_RIGHTS_ALL,
-			     well_known_system_sid))
-    debug_printf ("AddAccessAllowedAce(system) %E");
+                             SPECIFIC_RIGHTS_ALL | STANDARD_RIGHTS_ALL,
+                             get_system_sid ()))
+    debug_printf("AddAccessAllowedAce(system) %E");
 
   if (! AddAccessAllowedAce (acl, ACL_REVISION,
-			     SPECIFIC_RIGHTS_ALL | STANDARD_RIGHTS_ALL,
-			     well_known_creator_owner_sid))
-    debug_printf ("AddAccessAllowedAce(creator_owner) %E");
+                             SPECIFIC_RIGHTS_ALL | STANDARD_RIGHTS_ALL,
+                             get_creator_owner_sid ()))
+    debug_printf("AddAccessAllowedAce(creator_owner) %E");
 
   if (sid2)
     if (! AddAccessAllowedAce (acl, ACL_REVISION,
-			       SPECIFIC_RIGHTS_ALL | STANDARD_RIGHTS_ALL,
-			       sid2))
-      debug_printf ("AddAccessAllowedAce(sid2) %E");
+                               SPECIFIC_RIGHTS_ALL | STANDARD_RIGHTS_ALL,
+                               sid2))
+      debug_printf("AddAccessAllowedAce(sid2) %E");
 
   if (! InitializeSecurityDescriptor (psd,
-				      SECURITY_DESCRIPTOR_REVISION))
-    debug_printf ("InitializeSecurityDescriptor %E");
+                                      SECURITY_DESCRIPTOR_REVISION))
+    debug_printf("InitializeSecurityDescriptor %E");
 
 /*
  * Setting the owner lets the created security attribute not work
@@ -304,11 +270,11 @@ sec_user (PVOID sa_buf, PSID sid2, BOOL inherit)
 */
 #if 0
   if (! SetSecurityDescriptorOwner (psd, sid, FALSE))
-    debug_printf ("SetSecurityDescriptorOwner %E");
+    debug_printf("SetSecurityDescriptorOwner %E");
 #endif
 
   if (! SetSecurityDescriptorDacl (psd, TRUE, acl, FALSE))
-    debug_printf ("SetSecurityDescriptorDacl %E");
+    debug_printf("SetSecurityDescriptorDacl %E");
 
   psa->nLength = sizeof (SECURITY_ATTRIBUTES);
   psa->lpSecurityDescriptor = psd;
@@ -321,3 +287,4 @@ sec_user_nih (PVOID sa_buf, PSID sid2)
 {
   return sec_user (sa_buf, sid2, FALSE);
 }
+

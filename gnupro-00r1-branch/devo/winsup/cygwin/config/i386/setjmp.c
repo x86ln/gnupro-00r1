@@ -1,6 +1,6 @@
 /* setjmp.c
 
-   Copyright 1996, 1998, 1999, 2000, 2001 Red Hat, Inc.
+   Copyright 1996, 1998 Cygnus Solutions.
 
 This file is part of Cygwin.
 
@@ -11,7 +11,7 @@ details. */
 #ifdef __i386__
 
 #if 1
-asm("	.globl	_setjmp			\n"
+asm("	.globl	_setjmp  		\n"
 "_setjmp:				\n"
 "	pushl	%ebp			\n"
 "	movl	%esp,%ebp		\n"

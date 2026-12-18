@@ -1,6 +1,6 @@
 /* sysconf.cc
 
-   Copyright 1996, 1997, 1998, 1999, 2000, 2001 Red Hat, Inc.
+   Copyright 1996, 1997, 1998 Cygnus Solutions.
 
 This file is part of Cygwin.
 
@@ -8,19 +8,11 @@ This software is a copyrighted work licensed under the terms of the
 Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
 details. */
 
-#include "winsup.h"
 #include <unistd.h>
 #include <errno.h>
 #include <time.h>
 #include <limits.h>
-#include <ntdef.h>
-#include "security.h"
-#include "fhandler.h"
-#include "path.h"
-#include "dtable.h"
-#include "cygerrno.h"
-#include "cygheap.h"
-#include "ntdll.h"
+#include "winsup.h"
 
 /* sysconf: POSIX 4.8.1.1 */
 /* Allows a portable app to determine quantities of resources or
@@ -34,9 +26,16 @@ sysconf (int in)
 	/* FIXME: what's the right value?  _POSIX_ARG_MAX is only 4K */
 	return 1048576;
       case _SC_OPEN_MAX:
-	return getdtablesize ();
+	/* FIXME: this returns the current limit which can increase
+	   if and when hinfo::find_unused_handle is called.  Perhaps
+	   we should return NOFILE or OPEN_MAX instead? */
+	return dtable.size;
       case _SC_PAGESIZE:
-	return getpagesize ();
+	{
+	  SYSTEM_INFO b;
+	  GetSystemInfo (&b);
+	  return b.dwPageSize;
+	}
       case _SC_CLK_TCK:
 	return CLOCKS_PER_SEC;
       case _SC_JOB_CONTROL:
@@ -55,41 +54,6 @@ sysconf (int in)
       case _SC_STREAM_MAX:
 	return _POSIX_STREAM_MAX;
 #endif
-      case _SC_NPROCESSORS_CONF:
-      case _SC_NPROCESSORS_ONLN:
-	if (!wincap.supports_smp ())
-	  return 1;
-	/*FALLTHRU*/
-      case _SC_PHYS_PAGES:
-      case _SC_AVPHYS_PAGES:
-	if (!wincap.supports_smp ())
-	  {
-	    NTSTATUS ret;
-	    SYSTEM_BASIC_INFORMATION sbi;
-	    if ((ret = NtQuerySystemInformation (SystemBasicInformation,
-						   (PVOID) &sbi,
-						 sizeof sbi, NULL))
-		  != STATUS_SUCCESS)
-	      {
-		__seterrno_from_win_error (RtlNtStatusToDosError (ret));
-		debug_printf("NtQuerySystemInformation: ret = %d, "
-			     "Dos(ret) = %d",
-			     ret, RtlNtStatusToDosError (ret));
-		return -1;
-	      }
-	    switch (in)
-	      {
-	      case _SC_NPROCESSORS_CONF:
-	       return sbi.NumberProcessors;
-	      case _SC_NPROCESSORS_ONLN:
-	       return sbi.ActiveProcessors;
-	      case _SC_PHYS_PAGES:
-		return sbi.NumberOfPhysicalPages;
-	      case _SC_AVPHYS_PAGES:
-		return sbi.HighestPhysicalPage - sbi.LowestPhysicalPage + 1;
-	      }
-	  }
-	break;
     }
 
   /* Invalid input or unimplemented sysconf name */

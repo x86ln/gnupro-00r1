@@ -1,22 +1,15 @@
 /* debug.cc
 
-   Copyright 1998, 1999, 2000, 2001 Red Hat, Inc.
+   Copyright 1998, 1999, 2000 Cygnus Solutions.
 
 This software is a copyrighted work licensed under the terms of the
 Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
 details. */
 
+#define NO_DEBUG_DEFINES
 #include "winsup.h"
 #include "exceptions.h"
-#include "sync.h"
-#include "sigproc.h"
-#include "pinfo.h"
 #include "perthread.h"
-#include "perprocess.h"
-#include "security.h"
-#include "cygerrno.h"
-
-#undef CloseHandle
 
 static muto NO_COPY *threadname_lock = NULL;
 #define lock_threadname() \
@@ -32,7 +25,7 @@ typedef struct
   } thread_info;
 
 static NO_COPY thread_info threads[32] = {{0, NULL}};	// increase as necessary
-#define NTHREADS (sizeof (threads) / sizeof (threads[0]))
+#define NTHREADS (sizeof(threads) / sizeof(threads[0]))
 
 void
 threadname_init ()
@@ -56,7 +49,7 @@ regthread (const char *name, DWORD tid)
 }
 
 int __stdcall
-iscygthread ()
+iscygthread()
 {
   DWORD tid = GetCurrentThreadId ();
   if (tid != mainthread.id)
@@ -82,19 +75,19 @@ thread_start NO_COPY start_buf[NTHREADS] = {{0, NULL,NULL}};
 static DWORD WINAPI
 thread_stub (VOID *arg)
 {
-  DECLARE_TLS_STORAGE;
   LPTHREAD_START_ROUTINE threadfunc = ((thread_start *) arg)->func;
   VOID *threadarg = ((thread_start *) arg)->arg;
 
   exception_list except_entry;
 
   /* Give up our slot in the start_buf array */
-  (void) InterlockedExchange (&((thread_start *) arg)->notavail, 0);
+  InterlockedExchange (&((thread_start *) arg)->notavail, 0);
 
   /* Initialize this thread's ability to respond to things like
      SIGSEGV or SIGFPE. */
   init_exceptions (&except_entry);
 
+  set_reent (user_data->impure_ptr);
   ExitThread (threadfunc (threadarg));
 }
 
@@ -106,6 +99,7 @@ makethread (LPTHREAD_START_ROUTINE start, LPVOID param, DWORD flags,
 {
   DWORD tid;
   HANDLE h;
+  SECURITY_ATTRIBUTES *sa;
   thread_start *info;	/* Various information needed by the newly created thread */
 
   for (;;)
@@ -123,9 +117,16 @@ out:
   info->func = start;	/* Real function to start */
   info->arg = param;	/* The single parameter to the thread */
 
-  if ((h = CreateThread (&sec_none_nih, 0, thread_stub, (VOID *) info, flags,
-			 &tid)))
-    regthread (name, tid);	/* Register for debugging output. */
+  if (*name != '+')
+    sa = &sec_none_nih;	/* The handle should not be inherited by subprocesses. */
+  else
+    {
+      name++;
+      sa = &sec_none;	/* The handle should be inherited by subprocesses. */
+    }
+
+  if ((h = CreateThread (sa, 0, thread_stub, (VOID *) info, flags, &tid)))
+    regthread (name, tid);	/* Register this name/thread id for debugging output. */
 
   return h;
 }
@@ -172,14 +173,13 @@ typedef struct _h
     const char *name;
     const char *func;
     int ln;
-    DWORD clexec_pid;
     struct _h *next;
   } handle_list;
 
-static NO_COPY handle_list starth = {0, NULL, NULL, NULL, 0, 0, NULL};
+static NO_COPY handle_list starth = {0, NULL, NULL, NULL, 0, NULL};
 static NO_COPY handle_list *endh = NULL;
 
-static handle_list NO_COPY freeh[1000] = {{0, NULL, NULL, NULL, 0, 0, NULL}};
+static handle_list NO_COPY freeh[1000] = {{0, NULL, NULL, NULL, 0, NULL}};
 #define NFREEH (sizeof (freeh) / sizeof (freeh[0]))
 
 static muto NO_COPY *debug_lock = NULL;
@@ -189,8 +189,6 @@ static muto NO_COPY *debug_lock = NULL;
 
 #define unlock_debug() \
   do {if (debug_lock) debug_lock->release (); } while (0)
-
-static bool __stdcall mark_closed (const char *, int, HANDLE, const char *, BOOL);
 
 void
 debug_init ()
@@ -213,17 +211,6 @@ out:
   return hl;
 }
 
-void
-setclexec_pid (HANDLE oh, HANDLE nh, bool setit)
-{
-  handle_list *hl = find_handle (oh);
-  if (hl)
-    {
-      hl->clexec_pid = setit ? GetCurrentProcessId () : 0;
-      hl->h = nh;
-    }
-}
-
 /* Create a new handle record */
 static handle_list * __stdcall
 newh ()
@@ -235,7 +222,7 @@ newh ()
       goto out;
 
   /* All used up??? */
-  if ((hl = (handle_list *) malloc (sizeof *hl)) != NULL)
+  if ((hl = (handle_list *)malloc (sizeof *hl)) != NULL)
     {
       memset (hl, 0, sizeof (*hl));
       hl->allocated = TRUE;
@@ -253,17 +240,10 @@ add_handle (const char *func, int ln, HANDLE h, const char *name)
   handle_list *hl;
   lock_debug ();
 
-  if ((hl = find_handle (h)))
-    {
-      hl = hl->next;
-      system_printf ("%s:%d - multiple attempts to add handle %s<%p>", func,
-		     ln, name, h);
-      system_printf (" previously allocated by %s:%d(%s<%p>)",
-		     hl->func, hl->ln, hl->name, hl->h);
-      goto out;		/* Already did this once */
-    }
+  if (find_handle (h))
+    goto out;		/* Already did this once */
 
-  if ((hl = newh ()) == NULL)
+  if ((hl = newh()) == NULL)
     {
       unlock_debug ();
       system_printf ("couldn't allocate memory for %s(%d): %s(%p)",
@@ -282,31 +262,15 @@ out:
   unlock_debug ();
 }
 
-static void __stdcall
-delete_handle (handle_list *hl)
+/* Close a known handle.  Complain if !force and closing a known handle or
+   if the name of the handle being closed does not match the registered name. */
+BOOL __stdcall
+close_handle (const char *func, int ln, HANDLE h, const char *name, BOOL force)
 {
-  handle_list *hnuke = hl->next;
-  hl->next = hl->next->next;
-  if (hnuke->allocated)
-    free (hnuke);
-  else
-    memset (hnuke, 0, sizeof (*hnuke));
-}
-
-void
-debug_fixup_after_fork ()
-{
-  handle_list *hl;
-  for (hl = &starth; hl->next != NULL; hl = hl->next)
-    if (hl->next->clexec_pid)
-      delete_handle (hl);
-}
-
-static bool __stdcall
-mark_closed (const char *func, int ln, HANDLE h, const char *name, BOOL force)
-{
+  BOOL ret;
   handle_list *hl;
   lock_debug ();
+
   if ((hl = find_handle (h)) && !force)
     {
       hl = hl->next;
@@ -324,40 +288,18 @@ mark_closed (const char *func, int ln, HANDLE h, const char *name, BOOL force)
 		     hln->func, hln->ln, hln->name, hln->h);
       system_printf (" by %s:%d(%s<%p>)", func, ln, name, h);
     }
-
-  if (hl)
-    delete_handle (hl);
-
-  unlock_debug ();
-  return TRUE;
-}
-
-/* Close a known handle.  Complain if !force and closing a known handle or
-   if the name of the handle being closed does not match the registered name. */
-BOOL __stdcall
-close_handle (const char *func, int ln, HANDLE h, const char *name, BOOL force)
-{
-  BOOL ret;
-  lock_debug ();
-
-  if (!mark_closed (func, ln, h, name, force))
-    return FALSE;
-
   ret = CloseHandle (h);
+  if (hl)
+    {
+      handle_list *hnuke = hl->next;
+      hl->next = hl->next->next;
+      if (hnuke->allocated)
+	free (hnuke);
+      else
+	memset (hnuke, 0, sizeof (*hnuke));
+    }
 
   unlock_debug ();
-#if 0 /* Uncomment to see CloseHandle failures */
-  if (!ret)
-    small_printf ("CloseHandle(%s) failed %s:%d\n", name, func, ln);
-#endif
   return ret;
-}
-
-/* Add a handle to the linked list of known handles. */
-int __stdcall
-__set_errno (const char *func, int ln, int val)
-{
-  debug_printf ("%s:%d val %d", func, ln, val);
-  return _impure_ptr->_errno = val;
 }
 #endif /*DEBUGGING*/

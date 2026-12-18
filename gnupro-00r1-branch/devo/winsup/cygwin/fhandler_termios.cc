@@ -1,6 +1,6 @@
 /* fhandler_termios.cc
 
-   Copyright 1999, 2000, 2001 Red Hat, Inc.
+   Copyright 1996, 1997, 1998 Cygnus Solutions.
 
 This file is part of Cygwin.
 
@@ -8,19 +8,12 @@ This software is a copyrighted work licensed under the terms of the
 Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
 details. */
 
-#include "winsup.h"
 #include <stdlib.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <errno.h>
+#include "winsup.h"
 #include <ctype.h>
-#include "cygerrno.h"
-#include "security.h"
-#include "fhandler.h"
-#include "sync.h"
-#include "sigproc.h"
-#include "pinfo.h"
-#include "tty.h"
 
 /* Common functions shared by tty/console */
 
@@ -65,7 +58,7 @@ fhandler_termios::tcinit (tty_min *this_tc, int force)
 int
 fhandler_termios::tcsetpgrp (const pid_t pgid)
 {
-  termios_printf ("tty %d pgid %d, sid %d, tsid %d", tc->ntty, pgid,
+  termios_printf ("pgid %d, sid %d, tsid %d", pgid,
 		    myself->sid, tc->getsid ());
   if (myself->sid != tc->getsid ())
     {
@@ -83,57 +76,38 @@ fhandler_termios::tcgetpgrp ()
 }
 
 void
-tty_min::kill_pgrp (int sig)
-{
-  int killself = 0;
-  winpids pids;
-  for (unsigned i = 0; i < pids.npids; i++)
-    {
-      _pinfo *p = pids[i];
-      if (!proc_exists (p) || p->ctty != ntty || p->pgid != pgid)
-	continue;
-      if (p == myself)
-	killself++;
-      else
-	(void) sig_send (p, sig);
-    }
-  if (killself)
-    sig_send (myself, sig);
-}
-       
-void
-tty_min::set_ctty (int ttynum, int flags)
+fhandler_termios::set_ctty (int ttynum, int flags)
 {
   if ((myself->ctty < 0 || myself->ctty == ttynum) && !(flags & O_NOCTTY))
     {
       myself->ctty = ttynum;
       syscall_printf ("attached tty%d sid %d, pid %d, tty->pgid %d, tty->sid %d",
-		      ttynum, myself->sid, myself->pid, pgid, getsid ());
+		      ttynum, myself->sid, myself->pid, tc->pgid, tc->getsid ());
 
-      pinfo p (getsid ());
+      pinfo *p = procinfo (tc->getsid ());
       if (myself->sid == myself->pid &&
 	  (p == myself || !proc_exists (p)))
 	{
 	  paranoid_printf ("resetting tty%d sid.  Was %d, now %d.  pgid was %d, now %d.",
-			   ttynum, getsid(), myself->sid, getpgid (), myself->pgid);
+			   ttynum, tc->getsid(), myself->sid, tc->getpgid (), myself->pgid);
 	  /* We are the session leader */
-	  setsid (myself->sid);
-	  setpgid (myself->pgid);
+	  tc->setsid (myself->sid);
+	  tc->setpgid (myself->pgid);
 	}
       else
-	myself->sid = getsid ();
-      if (getpgid () == 0)
-	setpgid (myself->pgid);
+	myself->sid = tc->getsid ();
+      if (tc->getpgid () == 0)
+	tc->setpgid (myself->pgid);
     }
 }
 
-bg_check_types
+int
 fhandler_termios::bg_check (int sig)
 {
   if (!myself->pgid || tc->getpgid () == myself->pgid ||
 	myself->ctty != tc->ntty ||
 	((sig == SIGTTOU) && !(tc->ti.c_lflag & TOSTOP)))
-    return bg_ok;
+    return 1;
 
   if (sig < 0)
     sig = -sig;
@@ -148,12 +122,12 @@ fhandler_termios::bg_check (int sig)
 	 from reallocating this pty.  I think this is the case
 	 which is handled by unlockpt on a Unix system.  */
       termios_printf ("closed by master");
-      return bg_eof;
+      return 0;
     }
 
   /* If the process group is no more or if process is ignoring or blocks 'sig',
      return with error */
-  int pgid_gone = !pid_exists (myself->pgid);
+  int pgid_gone = !proc_exists (procinfo (myself->pgid));
   int sigs_ignored =
     ((void *) myself->getsig(sig).sa_handler == (void *) SIG_IGN) ||
     (myself->getsigmask () & SIGTOMASK (sig));
@@ -163,36 +137,25 @@ fhandler_termios::bg_check (int sig)
   else if (!sigs_ignored)
     /* nothing */;
   else if (sig == SIGTTOU)
-    return bg_ok;		/* Just allow the output */
+    return 1;		/* Just allow the output */
   else
     goto setEIO;	/* This is an output error */
 
-  /* Don't raise a SIGTT* signal if we have already been interrupted
-     by another signal. */
-  if (WaitForSingleObject (signal_arrived, 0) != WAIT_OBJECT_0)
-    _raise (sig);
-  return bg_signalled;
+  _raise (sig);
+  return 1;
 
 setEIO:
   set_errno (EIO);
-  return bg_error;
+  return -1;
 }
 
 #define set_input_done(x) input_done = input_done || (x)
-
-inline void
-fhandler_termios::echo_erase (int force)
-{
-  if (force || tc->ti.c_lflag & ECHO)
-    doecho ("\b \b", 3);
-}
 
 int
 fhandler_termios::line_edit (const char *rptr, int nread, int always_accept)
 {
   char c;
   int input_done = 0;
-  bool sawsig = FALSE;
   int iscanon = tc->ti.c_lflag & ICANON;
 
   while (nread-- > 0)
@@ -236,10 +199,8 @@ fhandler_termios::line_edit (const char *rptr, int nread, int always_accept)
 	    goto not_a_sig;
 
 	  termios_printf ("got interrupt %d, sending signal %d", c, sig);
-	  eat_readahead (-1);
-	  tc->kill_pgrp (sig);
+	  kill_pgrp (tc->getpgid (), sig);
 	  tc->ti.c_lflag &= ~FLUSHO;
-	  sawsig = 1;
 	  goto restart_output;
 	}
     not_a_sig:
@@ -247,21 +208,17 @@ fhandler_termios::line_edit (const char *rptr, int nread, int always_accept)
 	{
 	  if (c == tc->ti.c_cc[VSTOP])
 	    {
-	      if (!tc->output_stopped)
-		{
-		  tc->output_stopped = 1;
-		  acquire_output_mutex (INFINITE);
-		}
+	      tc->OutputStopped++;
 	      continue;
 	    }
 	  else if (c == tc->ti.c_cc[VSTART])
 	    {
     restart_output:
-	      tc->output_stopped = 0;
-	      release_output_mutex ();
+	      tc->OutputStopped = 0;
+	      SetEvent (restart_output_event);
 	      continue;
 	    }
-	  else if ((tc->ti.c_iflag & IXANY) && tc->output_stopped)
+	  else if ((tc->ti.c_iflag & IXANY) && tc->OutputStopped)
 	    goto restart_output;
 	}
       if (tc->ti.c_lflag & IEXTEN && c == tc->ti.c_cc[VDISCARD])
@@ -274,7 +231,7 @@ fhandler_termios::line_edit (const char *rptr, int nread, int always_accept)
       else if (c == tc->ti.c_cc[VERASE])
 	{
 	  if (eat_readahead (1))
-	    echo_erase ();
+	    doecho ("\b \b", 3);
 	  continue;
 	}
       else if (c == tc->ti.c_cc[VWERASE])
@@ -284,25 +241,21 @@ fhandler_termios::line_edit (const char *rptr, int nread, int always_accept)
 	    if (!eat_readahead (1))
 	      break;
 	    else
-	      echo_erase ();
+	      doecho ("\b \b", 3);
 	  while ((ch = peek_readahead (1)) >= 0 && !isspace (ch));
 	  continue;
 	}
       else if (c == tc->ti.c_cc[VKILL])
 	{
 	  int nchars = eat_readahead (-1);
-	  if (tc->ti.c_lflag & ECHO)
-	    while (nchars--)
-	      echo_erase (1);
+	  while (nchars--)
+	    doecho ("\b \b", 3);
 	  continue;
 	}
       else if (c == tc->ti.c_cc[VREPRINT])
 	{
-	  if (tc->ti.c_lflag & ECHO)
-	    {
-	      doecho ("\n\r", 2);
-	      doecho (rabuf, ralen);
-	    }
+	  doecho ("\n\r", 2);
+	  doecho (rabuf, ralen);
 	  continue;
 	}
       else if (c == tc->ti.c_cc[VEOF])
@@ -320,7 +273,7 @@ fhandler_termios::line_edit (const char *rptr, int nread, int always_accept)
 	}
 
       if (tc->ti.c_iflag & IUCLC && isupper (c))
-	c = cyg_tolower (c);
+	c = tolower (c);
 
       if (tc->ti.c_lflag & ECHO)
 	doecho (&c, 1);
@@ -330,17 +283,11 @@ fhandler_termios::line_edit (const char *rptr, int nread, int always_accept)
   if (!iscanon || always_accept)
     set_input_done (ralen > 0);
 
-  if (sawsig)
-    input_done = -1;
-  else if (input_done)
+  /* FIXME:  It's not clear that this code will ever do anything.
+     Currently, it doesn't look like accept_input will ever return
+     a negative number. */
+  if (input_done)
     (void) accept_input ();
 
   return input_done;
-}
-
-void
-fhandler_termios::fixup_after_fork (HANDLE parent)
-{
-  this->fhandler_base::fixup_after_fork (parent);
-  fork_fixup (parent, get_output_handle (), "output_handle");
 }

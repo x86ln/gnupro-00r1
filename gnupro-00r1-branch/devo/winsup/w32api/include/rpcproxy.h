@@ -6,9 +6,6 @@
 */
 #ifndef _RPCPROXY_H
 #define _RPCPROXY_H
-#if defined  __cplusplus  && !defined CINTERFACE
-#warning "rpcproxy type definitions require CINTERFACE"
-#else
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -32,11 +29,11 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL,DWORD fdwReason,LPVOID lpvReserved) \
 if(fdwReason == DLL_PROCESS_ATTACH) hProxyDll = hinstDLL; \
 return TRUE; \
 } \
-HRESULT STDAPICALLTYPE DllRegisterServer(void) \
+HRESULT STDAPICALLTYPE DllRegisterServer() \
 {\
 return NdrDllRegisterProxy(hProxyDll, pProxyFileList, pClsID); \
 }\
-HRESULT STDAPICALLTYPE DllUnregisterServer(void)\
+HRESULT STDAPICALLTYPE DllUnregisterServer()\
 {\
 return NdrDllUnregisterProxy(hProxyDll, pProxyFileList, pClsID);\
 }
@@ -64,7 +61,7 @@ void RPC_ENTRY GetProxyDllInfo( const ProxyFileInfo*** pInfo, const CLSID ** pId
 { *pInfo = pPFList; *pId = pClsid; };
 #define DLLGETCLASSOBJECTROUTINE(pPFlist, pClsid,pFactory) HRESULT STDAPICALLTYPE DllGetClassObject(REFCLSID rclsid,REFIID riid,void **ppv) \
 { return NdrDllGetClassObject(rclsid,riid,ppv,pPFlist,pClsid,pFactory ); }
-#define DLLCANUNLOADNOW(pFactory) HRESULT STDAPICALLTYPE DllCanUnloadNow(void) \
+#define DLLCANUNLOADNOW(pFactory) HRESULT STDAPICALLTYPE DllCanUnloadNow() \
 { return NdrDllCanUnloadNow( pFactory ); }
 #define DLLDUMMYPURECALL void __cdecl _purecall(void) { }
 #define CSTDSTUBBUFFERRELEASE(pFactory) ULONG STDMETHODCALLTYPE CStdStubBuffer_Release(IRpcStubBuffer *This) \
@@ -124,14 +121,7 @@ typedef struct tagCInterfaceProxyHeader {
 } CInterfaceProxyHeader;
 typedef struct tagCInterfaceProxyVtbl {
     CInterfaceProxyHeader header;
-#if defined(__WATCOMC__)
-    void *Vtbl[1];
-#else
-#ifdef __GNUC__
-__extension__
-#endif
     void *Vtbl[0];
-#endif
 } CInterfaceProxyVtbl;
 typedef void (__RPC_STUB *PRPC_STUB_FUNCTION)(IRpcStubBuffer*,IRpcChannelBuffer*,PRPC_MESSAGE,DWORD*);
 typedef struct tagCInterfaceStubHeader {
@@ -191,6 +181,5 @@ NdrCStdStubBuffer2_Release(IRpcStubBuffer*,IPSFactoryBuffer*);
 #ifdef __cplusplus
 }
 #endif
-#endif  /* defined  __cplusplus  && !defined CINTERFACE  */
-#endif  /* ndef _RPCPROXY_H  */
+#endif
 

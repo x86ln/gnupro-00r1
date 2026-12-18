@@ -1,6 +1,6 @@
 /* exceptions.cc
 
-   Copyright 1996, 1997, 1998, 1999, 2000, 2001, 2002 Red Hat, Inc.
+   Copyright 1996, 1997, 1998, 1999, 2000 Cygnus Solutions.
 
 This file is part of Cygwin.
 
@@ -8,20 +8,13 @@ This software is a copyrighted work licensed under the terms of the
 Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
 details. */
 
-#include "winsup.h"
-#include <imagehlp.h>
+#include <stdio.h>
 #include <errno.h>
-#include <stdlib.h>
 
+#define Win32_Winsock
+#include "winsup.h"
 #include "exceptions.h"
-#include "sync.h"
-#include "sigproc.h"
-#include "pinfo.h"
-#include "cygerrno.h"
-#include "perthread.h"
-#include "shared_info.h"
-#include "perprocess.h"
-#include "security.h"
+#include <imagehlp.h>
 
 #define CALL_HANDLER_RETRY 20
 
@@ -31,15 +24,11 @@ extern "C" {
 static int handle_exceptions (EXCEPTION_RECORD *, void *, CONTEXT *, void *);
 extern void sigreturn ();
 extern void sigdelayed ();
-extern void sigdelayed0 ();
 extern void siglast ();
 extern DWORD __no_sig_start, __no_sig_end;
 };
 
 extern DWORD sigtid;
-
-extern HANDLE hExeced;
-extern DWORD dwExeced;
 
 static BOOL WINAPI ctrl_c_handler (DWORD);
 static void signal_exit (int) __attribute__ ((noreturn));
@@ -53,11 +42,11 @@ static NO_COPY muto *mask_sync = NULL;
 
 HMODULE NO_COPY cygwin_hmodule;
 
-NO_COPY static struct
+static const struct
 {
   unsigned int code;
   const char *name;
-} status_info[] =
+} status_info[] NO_COPY =
 {
 #define X(s) s, #s
   { X (STATUS_ABANDONED_WAIT_0) },
@@ -113,15 +102,13 @@ init_exception_handler (exception_list *el)
   el->prev = _except_list;
   _except_list = el;
 }
+
+#define INIT_EXCEPTION_HANDLER(el) init_exception_handler (el)
 #endif
 
 void
-early_stuff_init ()
+set_console_handler ()
 {
-  (void) SetConsoleCtrlHandler (ctrl_c_handler, FALSE);
-  if (!SetConsoleCtrlHandler (ctrl_c_handler, TRUE))
-    system_printf ("SetConsoleCtrlHandler failed, %E");
-
   /* Initialize global security attribute stuff */
 
   sec_none.nLength = sec_none_nih.nLength =
@@ -131,12 +118,18 @@ early_stuff_init ()
   sec_none.lpSecurityDescriptor = sec_none_nih.lpSecurityDescriptor = NULL;
   sec_all.lpSecurityDescriptor = sec_all_nih.lpSecurityDescriptor =
     get_null_sd ();
+
+  (void) SetConsoleCtrlHandler (ctrl_c_handler, FALSE);
+  if (!SetConsoleCtrlHandler (ctrl_c_handler, TRUE))
+    system_printf ("SetConsoleCtrlHandler failed, %E");
 }
 
 extern "C" void
 init_exceptions (exception_list *el)
 {
-  init_exception_handler (el);
+#ifdef INIT_EXCEPTION_HANDLER
+  INIT_EXCEPTION_HANDLER (el);
+#endif
 }
 
 extern "C" void
@@ -153,34 +146,6 @@ error_start_init (const char *buf)
   /* FIXME: gdb cannot use win32 paths, but what if debugger isn't gdb? */
   cygwin_conv_to_posix_path (myself->progname, myself_posix_name);
   __small_sprintf (debugger_command, "%s %s", buf, myself_posix_name);
-}
-
-static void
-open_stackdumpfile ()
-{
-  if (myself->progname[0])
-    {
-      const char *p;
-      /* write to progname.stackdump if possible */
-      if (!myself->progname[0])
-	p = "unknown";
-      else if ((p = strrchr (myself->progname, '\\')))
-	p++;
-      else
-	p = myself->progname;
-      char corefile[strlen (p) + sizeof (".stackdump")];
-      __small_sprintf (corefile, "%s.stackdump", p);
-      HANDLE h = CreateFile (corefile, GENERIC_WRITE, 0, &sec_none_nih,
-			     CREATE_ALWAYS, 0, 0);
-      if (h != INVALID_HANDLE_VALUE)
-	{
-	  if (!myself->ppid_handle)
-	    system_printf ("Dumping stack trace to %s", corefile);
-	  else
-	    debug_printf ("Dumping stack trace to %s", corefile);
-	  SetStdHandle (STD_ERROR_HANDLE, h);
-	}
-    }
 }
 
 /* Utilities for dumping the stack, etc.  */
@@ -229,13 +194,13 @@ exception (EXCEPTION_RECORD *e,  CONTEXT *in)
 /* A class for manipulating the stack. */
 class stack_info
 {
+  int first_time;		/* True if just starting to iterate. */
   int walk ();			/* Uses the "old" method */
   char *next_offset () {return *((char **) sf.AddrFrame.Offset);}
-  bool needargs;
-  DWORD dummy_frame;
 public:
-  STACKFRAME sf;		 /* For storing the stack information */
-  void init (DWORD, bool, bool); /* Called the first time that stack info is needed */
+  STACKFRAME sf;		/* For storing the stack information */
+  void init (DWORD);		/* Called the first time that stack info is needed */
+  stack_info (): first_time (1) {}
 
   /* Postfix ++ iterates over the stack, returning zero when nothing is left. */
   int operator ++(int) { return this->walk (); }
@@ -250,21 +215,13 @@ static signal_dispatch sigsave;
 
 /* Initialize everything needed to start iterating. */
 void
-stack_info::init (DWORD ebp, bool wantargs, bool goodframe)
+stack_info::init (DWORD ebp)
 {
-# define debp ((DWORD *) ebp)
+  first_time = 1;
   memset (&sf, 0, sizeof (sf));
-  if (!goodframe)
-    sf.AddrFrame.Offset = ebp;
-  else
-    {
-      dummy_frame = ebp;
-      sf.AddrFrame.Offset = (DWORD) &dummy_frame;
-    }
-  sf.AddrReturn.Offset = debp[1];
+  sf.AddrFrame.Offset = ebp;
+  sf.AddrPC.Offset = ((DWORD *) ebp)[1];
   sf.AddrFrame.Mode = AddrModeFlat;
-  needargs = wantargs;
-# undef debp
 }
 
 /* Walk the stack by looking at successive stored 'bp' frames.
@@ -273,40 +230,37 @@ int
 stack_info::walk ()
 {
   char **ebp;
-  if ((ebp = (char **) next_offset ()) == NULL)
+  if (first_time)
+    /* Everything is filled out already */
+    ebp = (char **) sf.AddrFrame.Offset;
+  else if ((ebp = (char **) next_offset ()) != NULL)
+    {
+      sf.AddrFrame.Offset = (DWORD) ebp;
+      sf.AddrPC.Offset = sf.AddrReturn.Offset;
+    }
+  else
     return 0;
 
-  sf.AddrFrame.Offset = (DWORD) ebp;
-  sf.AddrPC.Offset = sf.AddrReturn.Offset;
-
+  first_time = 0;
   if (!sf.AddrPC.Offset)
     return 0;		/* stack frames are exhausted */
 
   /* The return address always follows the stack pointer */
   sf.AddrReturn.Offset = (DWORD) *++ebp;
 
-  if (needargs)
-    /* The arguments follow the return address */
-    for (unsigned i = 0; i < NPARAMS; i++)
-      sf.Params[i] = (DWORD) *++ebp;
-
+  /* The arguments follow the return address */
+  for (unsigned i = 0; i < NPARAMS; i++)
+    sf.Params[i] = (DWORD) *++ebp;
   return 1;
 }
 
+/* Dump the stack */
 static void
-stackdump (DWORD ebp, int open_file, bool isexception)
+stack (CONTEXT *cx)
 {
-  extern unsigned long rlim_core;
-
-  if (rlim_core == 0UL)
-    return;
-
-  if (open_file)
-    open_stackdumpfile ();
-
   int i;
 
-  thestack.init (ebp, 1, !isexception);	/* Initialize from the input CONTEXT */
+  thestack.init (cx->Ebp);	/* Initialize from the input CONTEXT */
   small_printf ("Stack trace:\r\nFrame     Function  Args\r\n");
   for (i = 0; i < 16 && thestack++; i++)
     {
@@ -327,15 +281,17 @@ cygwin_stackdump ()
   CONTEXT c;
   c.ContextFlags = CONTEXT_FULL;
   GetThreadContext (GetCurrentThread (), &c);
-  stackdump (c.Ebp, 0, 0);
+  stack (&c);
 }
+
+static int NO_COPY keep_looping = 0;
 
 #define TIME_TO_WAIT_FOR_DEBUGGER 10000
 
 extern "C" int
-try_to_debug (bool waitloop)
+try_to_debug ()
 {
-  debug_printf ("debugger_command '%s'", debugger_command);
+  debug_printf ("debugger_command %s", debugger_command);
   if (*debugger_command == '\0')
     return 0;
 
@@ -343,7 +299,6 @@ try_to_debug (bool waitloop)
 
   BOOL dbg;
 
-  SetThreadPriority (hMainThread, THREAD_PRIORITY_HIGHEST);
   PROCESS_INFORMATION pi = {NULL, 0, 0, 0};
 
   STARTUPINFO si = {0, NULL, NULL, NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, NULL, NULL, NULL, NULL};
@@ -359,6 +314,7 @@ try_to_debug (bool waitloop)
   /* if any of these mutexes is owned, we will fail to start any cygwin app
      until trapped app exits */
 
+  ReleaseMutex (pinfo_mutex);
   ReleaseMutex (title_mutex);
 
   /* prevent recursive exception handling */
@@ -367,6 +323,7 @@ try_to_debug (bool waitloop)
     {
       if (strncmp (p, "CYGWIN=", sizeof ("CYGWIN=") - 1) == 0)
 	{
+	  system_printf ("%s", p);
 	  char* q = strstr (p, "error_start") ;
 	  /* replace 'error_start=...' with '_rror_start=...' */
 	  if (q) *q = '_' ;
@@ -385,24 +342,60 @@ try_to_debug (bool waitloop)
 		       NULL,
 		       &si,
 		       &pi);
-
   if (!dbg)
-    system_printf ("Failed to start debugger: %E");
+    {
+      system_printf ("Failed to start debugger: %E");
+      /* FIXME: need to know handles of all running threads to
+	resume_all_threads_except (current_thread_id);
+      */
+    }
   else
     {
-      if (!waitloop)
-	return 1;
-      SetThreadPriority (hMainThread, THREAD_PRIORITY_IDLE);
-      while (!IsDebuggerPresent ())
-	/* spin */;
-      Sleep (4000);
-      small_printf ("*** continuing from debugger call\n");
+      char event_name [ sizeof ("cygwin_error_start_event") + 9 ];
+      DWORD win32_pid = GetCurrentProcessId ();
+      __small_sprintf (event_name, "cygwin_error_start_event%x", win32_pid);
+      HANDLE sync_with_dbg = CreateEvent (NULL, TRUE, FALSE, event_name);
+      keep_looping = 1;
+      while (keep_looping)
+	{
+	  if (sync_with_dbg == NULL)
+	    Sleep (TIME_TO_WAIT_FOR_DEBUGGER);
+	  else
+	    {
+	      if (WaitForSingleObject (sync_with_dbg,
+				       TIME_TO_WAIT_FOR_DEBUGGER) == WAIT_OBJECT_0)
+		break;
+	    }
+	 }
     }
 
-  /* FIXME: need to know handles of all running threads to
-    resume_all_threads_except (current_thread_id);
-  */
   return 0;
+}
+
+static void
+stackdump (EXCEPTION_RECORD *e, CONTEXT *in)
+{
+  const char *p;
+  if (myself->progname[0])
+    {
+      /* write to progname.stackdump if possible */
+      if ((p = strrchr (myself->progname, '\\')))
+	p++;
+      else
+	p = myself->progname;
+      char corefile[strlen (p) + sizeof (".stackdump")];
+      __small_sprintf (corefile, "%s.stackdump", p);
+      HANDLE h = CreateFile (corefile, GENERIC_WRITE, 0, &sec_none_nih,
+			     CREATE_ALWAYS, 0, 0);
+      if (h != INVALID_HANDLE_VALUE)
+	{
+	  system_printf ("Dumping stack trace to %s", corefile);
+	  SetStdHandle (STD_ERROR_HANDLE, h);
+	}
+    }
+  if (e)
+    exception (e, in);
+  stack (in);
 }
 
 /* Main exception handler. */
@@ -411,14 +404,6 @@ static int
 handle_exceptions (EXCEPTION_RECORD *e, void *, CONTEXT *in, void *)
 {
   int sig;
-  static int NO_COPY debugging = 0;
-  static int NO_COPY recursed = 0;
-
-  if (debugging && ++debugging < 500000)
-    {
-      SetThreadPriority (hMainThread, THREAD_PRIORITY_NORMAL);
-      return 0;
-    }
 
   /* If we've already exited, don't do anything here.  Returning 1
      tells Windows to keep looking for an exception handler.  */
@@ -503,6 +488,8 @@ handle_exceptions (EXCEPTION_RECORD *e, void *, CONTEXT *in, void *)
       || (void *) myself->getsig (sig).sa_handler == (void *) SIG_IGN
       || (void *) myself->getsig (sig).sa_handler == (void *) SIG_ERR)
     {
+      static NO_COPY int traced = 0;
+
       /* Print the exception to the console */
       if (e)
 	{
@@ -510,8 +497,7 @@ handle_exceptions (EXCEPTION_RECORD *e, void *, CONTEXT *in, void *)
 	    {
 	      if (status_info[i].code == e->ExceptionCode)
 		{
-		  if (!myself->ppid_handle)
-		    system_printf ("Exception: %s", status_info[i].name);
+		  system_printf ("Exception: %s", status_info[i].name);
 		  break;
 		}
 	    }
@@ -519,25 +505,23 @@ handle_exceptions (EXCEPTION_RECORD *e, void *, CONTEXT *in, void *)
 
       /* Another exception could happen while tracing or while exiting.
 	 Only do this once.  */
-      if (recursed++)
+      if (traced++)
 	system_printf ("Error while dumping state (probably corrupted stack)");
       else
 	{
-	  if (try_to_debug (0))
-	    {
-	      debugging = 1;
-	      return 0;
-	    }
-
-	  open_stackdumpfile ();
-	  exception (e, in);
-	  stackdump ((DWORD) ebp, 0, 1);
+	  CONTEXT c = *in;
+	  DWORD stack[6];
+	  stack[0] = in->Ebp;
+	  stack[1] = in->Eip;
+	  stack[2] = stack[3] = stack[4] = stack[5] = 0;
+	  c.Ebp = (DWORD) &stack;
+	  stackdump (e, &c);
 	}
-
-      signal_exit (0x80 | sig);	// Flag signal + core dump
+      try_to_debug ();
+      signal_exit (0x80 | sig);		// Flag signal + core dump
     }
 
-  sig_send (NULL, sig, (DWORD) ebp, 1);		// Signal myself
+  sig_send (NULL, sig, (DWORD) ebp);		// Signal myself
   return 0;
 }
 #endif /* __i386__ */
@@ -552,7 +536,7 @@ stack (void)
 
 /* Utilities to call a user supplied exception handler.  */
 
-#define SIG_NONMASKABLE	(SIGTOMASK (SIGKILL) | SIGTOMASK (SIGSTOP))
+#define SIG_NONMASKABLE	(SIGTOMASK (SIGCONT) | SIGTOMASK (SIGKILL) | SIGTOMASK (SIGSTOP))
 
 #ifdef __i386__
 #define HAVE_CALL_HANDLER
@@ -589,36 +573,6 @@ handle_sigsuspend (sigset_t tempmask)
 extern DWORD exec_exit;		// Possible exit value for exec
 extern int pending_signals;
 
-extern "C" {
-static void
-sig_handle_tty_stop (int sig)
-{
-  /* Silently ignore attempts to suspend if there is no accomodating
-     cygwin parent to deal with this behavior. */
-  if (!myself->ppid_handle)
-    {
-      myself->process_state &= ~PID_STOPPED;
-      return;
-    }
-
-  myself->stopsig = sig;
-  /* See if we have a living parent.  If so, send it a special signal.
-   * It will figure out exactly which pid has stopped by scanning
-   * its list of subprocesses.
-   */
-  if (my_parent_is_alive ())
-    {
-      pinfo parent (myself->ppid);
-      if (!(parent->getsig (SIGCHLD).sa_flags & SA_NOCLDSTOP))
-	sig_send (parent, SIGCHLD);
-    }
-  sigproc_printf ("process %d stopped by signal %d, myself->ppid_handle %p",
-		  myself->pid, sig, myself->ppid_handle);
-  SuspendThread (hMainThread);
-  return;
-}
-}
-
 int
 interruptible (DWORD pc, int testvalid = 0)
 {
@@ -649,65 +603,33 @@ interruptible (DWORD pc, int testvalid = 0)
   else
     res = !strncasematch (windows_system_directory, checkdir,
 			  windows_system_directory_length);
-  sigproc_printf ("pc %p, h %p, interruptible %d, testvalid %d", pc, h, res, testvalid);
+  minimal_printf ("h %p", h);
 # undef h
+
+  minimal_printf ("interruptible %d", res);
   return res;
 }
 
-bool
-sigthread::get_winapi_lock (int test)
-{
-  if (test)
-    return !InterlockedExchange (&winapi_lock, 1);
-
-  /* Need to do a busy loop because we can't block or a potential SuspendThread
-     will hang. */
-  while (InterlockedExchange (&winapi_lock, 1))
-    Sleep (1);
-  return 1;
-}
-
-void
-sigthread::release_winapi_lock ()
-{
-  /* Assumes that we have the lock. */
-  InterlockedExchange (&winapi_lock, 0);
-}
-
-static void __stdcall interrupt_setup (int sig, void *handler, DWORD retaddr,
-				       DWORD *retaddr_on_stack,
-				       struct sigaction& siga)
-		      __attribute__((regparm(3)));
 static void __stdcall
-interrupt_setup (int sig, void *handler, DWORD retaddr, DWORD *retaddr_on_stack,
-		 struct sigaction& siga)
+interrupt_setup (int sig, struct sigaction& siga, void *handler,
+		 DWORD retaddr, DWORD *retaddr_on_stack)
 {
   sigsave.retaddr = retaddr;
   sigsave.retaddr_on_stack = retaddr_on_stack;
+  sigsave.oldmask = myself->getsigmask ();	// Remember for restoration
   /* FIXME: Not multi-thread aware */
   sigsave.newmask = myself->getsigmask () | siga.sa_mask | SIGTOMASK (sig);
-  sigsave.sa_flags = siga.sa_flags;
   sigsave.func = (void (*)(int)) handler;
   sigsave.sig = sig;
   sigsave.saved_errno = -1;		// Flag: no errno to save
-  if (handler == sig_handle_tty_stop)
-    {
-      myself->stopsig = 0;
-      myself->process_state |= PID_STOPPED;
-    }
-  /* Clear any waiting threads prior to dispatching to handler function */
-  proc_subproc (PROC_CLEARWAIT, 1);
-  int res = SetEvent (signal_arrived);	// For an EINTR case
-  sigproc_printf ("armed signal_arrived %p, res %d", signal_arrived, res);
 }
 
-static bool interrupt_now (CONTEXT *, int, void *, struct sigaction&) __attribute__((regparm(3)));
 static bool
-interrupt_now (CONTEXT *ctx, int sig, void *handler, struct sigaction& siga)
+interrupt_now (CONTEXT *ctx, int sig, struct sigaction& siga, void *handler)
 {
-  interrupt_setup (sig, handler, ctx->Eip, 0, siga);
+  interrupt_setup (sig, siga, handler, ctx->Eip, 0);
   ctx->Eip = (DWORD) sigdelayed;
-  SetThreadContext (myself->getthread2signal (), ctx); /* Restart the thread in a new location */
+  SetThreadContext (myself->getthread2signal (), ctx); /* Restart the thread */
   return 1;
 }
 
@@ -725,21 +647,8 @@ signal_fixup_after_fork ()
     }
 }
 
-void __stdcall
-signal_fixup_after_exec (bool isspawn)
-{
-  /* Set up child's signal handlers */
-  for (int i = 0; i < NSIG; i++)
-    {
-      myself->getsig(i).sa_mask = 0;
-      if (myself->getsig(i).sa_handler != SIG_IGN || isspawn)
-	myself->getsig(i).sa_handler = SIG_DFL;
-    }
-}
-
-static int interrupt_on_return (sigthread *, int, void *, struct sigaction&) __attribute__((regparm(3)));
 static int
-interrupt_on_return (sigthread *th, int sig, void *handler, struct sigaction& siga)
+interrupt_on_return (sigthread *th, int sig, struct sigaction& siga, void *handler)
 {
   int i;
   DWORD ebp = th->frame;
@@ -747,14 +656,14 @@ interrupt_on_return (sigthread *th, int sig, void *handler, struct sigaction& si
   if (!ebp)
     return 0;
 
-  thestack.init (ebp, 0, 1);  /* Initialize from the input CONTEXT */
+  thestack.init (ebp);  /* Initialize from the input CONTEXT */
   for (i = 0; i < 32 && thestack++ ; i++)
-    if (th->exception || interruptible (thestack.sf.AddrReturn.Offset))
+    if (interruptible (thestack.sf.AddrReturn.Offset))
       {
 	DWORD *addr_retaddr = ((DWORD *)thestack.sf.AddrFrame.Offset) + 1;
 	if (*addr_retaddr  == thestack.sf.AddrReturn.Offset)
 	  {
-	    interrupt_setup (sig, handler, *addr_retaddr, addr_retaddr, siga);
+	    interrupt_setup (sig, siga, handler, *addr_retaddr, addr_retaddr);
 	    *addr_retaddr = (DWORD) sigdelayed;
 	  }
 	return 1;
@@ -772,9 +681,8 @@ set_sig_errno (int e)
   // sigproc_printf ("errno %d", e);
 }
 
-static int setup_handler (int, void *, struct sigaction&) __attribute__((regparm(3)));
 static int
-setup_handler (int sig, void *handler, struct sigaction& siga)
+call_handler (int sig, struct sigaction& siga, void *handler)
 {
   CONTEXT cx;
   bool interrupted = 0;
@@ -809,13 +717,8 @@ setup_handler (int sig, void *handler, struct sigaction& siga)
 	     If the thread is already suspended (which can occur when a program is stopped) then
 	     just queue the signal. */
 
-	  if (!mainthread.get_winapi_lock (1))
-	    continue;
 	  sigproc_printf ("suspending mainthread");
 	  res = SuspendThread (hth);
-	  mainthread.release_winapi_lock ();
-	  if (mainthread.frame)
-	    goto resume_thread;	/* In case the main thread *just* set the frame */
 
 	  /* Just set pending if thread is already suspended */
 	  if (res)
@@ -857,29 +760,36 @@ setup_handler (int sig, void *handler, struct sigaction& siga)
     try_to_interrupt:
       if (th)
 	{
-	  interrupted = interrupt_on_return (th, sig, handler, siga);
-	  LeaveCriticalSection (&th->lock);
+	  interrupted = interrupt_on_return (th, sig, siga, handler);
+	  if (!interrupted)
+	    LeaveCriticalSection (&th->lock);
 	}
       else if (interruptible (cx.Eip))
-	interrupted = interrupt_now (&cx, sig, handler, siga);
+	interrupted = interrupt_now (&cx, sig, siga, handler);
       else
 	break;
     }
 
- set_pending:
-  if (interrupted)
-    res = 1;
-  else
+set_pending:
+  if (!interrupted)
     {
       pending_signals = 1;	/* FIXME: Probably need to be more tricky here */
       sig_set_pending (sig);
-      sig_dispatch_pending (1);
-      Sleep (0);		/* Hopefully, other process will be waking up soon. */
       sigproc_printf ("couldn't send signal %d", sig);
     }
+  else
+    {
+      res = SetEvent (signal_arrived);	// For an EINTR case
+      sigproc_printf ("armed signal_arrived %p, res %d", signal_arrived, res);
+      /* Clear any waiting threads prior to dispatching to handler function */
+      proc_subproc (PROC_CLEARWAIT, 1);
+    }
+
+  if (th)
+    LeaveCriticalSection (&th->lock);
 
   if (!hth)
-    sigproc_printf ("good.  Didn't suspend main thread, th %p", th);
+    sigproc_printf ("didn't suspend main thread, th %p", th);
   else
     {
       res = ResumeThread (hth);
@@ -892,7 +802,7 @@ setup_handler (int sig, void *handler, struct sigaction& siga)
 #endif /* i386 */
 
 #ifndef HAVE_CALL_HANDLER
-#error "Need to supply machine dependent setup_handler"
+#error "Need to supply machine dependent call_handler"
 #endif
 
 /* Keyboard interrupt handler.  */
@@ -902,35 +812,21 @@ ctrl_c_handler (DWORD type)
   if (type == CTRL_LOGOFF_EVENT)
     return TRUE;
 
-  /* Return FALSE to prevent an "End task" dialog box from appearing
-     for each Cygwin process window that's open when the computer
-     is shut down or console window is closed. */
-  if (type == CTRL_SHUTDOWN_EVENT)
-    {
-      sig_send (NULL, SIGTERM);
-      return FALSE;
-    }
-  if (type == CTRL_CLOSE_EVENT)
+  if ((type == CTRL_CLOSE_EVENT) || (type == CTRL_SHUTDOWN_EVENT))
+    /* Return FALSE to prevent an "End task" dialog box from appearing
+       for each Cygwin process window that's open when the computer
+       is shut down or console window is closed. */
     {
       sig_send (NULL, SIGHUP);
       return FALSE;
     }
-
-  /* If we are a stub and the new process has a pinfo structure, let it
-     handle this signal. */
-  if (dwExeced && pinfo (dwExeced))
-    return TRUE;
-
-  /* We're only the process group leader when we have a valid pinfo structure.
-     If we don't have one, then the parent "stub" will handle the signal. */
-  if (!pinfo (cygwin_pid (GetCurrentProcessId ())))
-    return TRUE;
-
   tty_min *t = cygwin_shared->tty.get_tty (myself->ctty);
-  /* Ignore this if we're not the process group leader since it should be handled
+  /* Ignore this if we're not the process group lead since it should be handled
      *by* the process group leader. */
-  if (myself->ctty != -1 && t->getpgid () == myself->pid &&
-       (GetTickCount () - t->last_ctrl_c) >= MIN_CTRL_C_SLOP)
+  if (t->getpgid () != myself->pid ||
+      (GetTickCount () - t->last_ctrl_c) < MIN_CTRL_C_SLOP)
+    return TRUE;
+  else
     /* Otherwise we just send a SIGINT to the process group and return TRUE (to indicate
        that we have handled the signal).  At this point, type should be
        a CTRL_C_EVENT or CTRL_BREAK_EVENT. */
@@ -940,8 +836,6 @@ ctrl_c_handler (DWORD type)
       t->last_ctrl_c = GetTickCount ();
       return TRUE;
     }
-
-  return TRUE;
 }
 
 /* Set the signal mask for this process.
@@ -964,8 +858,31 @@ set_process_mask (sigset_t newmask)
   return;
 }
 
+extern "C" {
+static void
+sig_handle_tty_stop (int sig)
+{
+  myself->stopsig = sig;
+  myself->process_state |= PID_STOPPED;
+  /* See if we have a living parent.  If so, send it a special signal.
+   * It will figure out exactly which pid has stopped by scanning
+   * its list of subprocesses.
+   */
+  if (my_parent_is_alive ())
+    {
+      pinfo *parent = procinfo (myself->ppid);
+      sig_send (parent, __SIGCHILDSTOPPED);
+    }
+  sigproc_printf ("process %d stopped by signal %d, parent_alive %p",
+		  myself->pid, sig, parent_alive);
+  /* There is a small race here with the above two mutexes */
+  SuspendThread (hMainThread);
+  return;
+}
+}
+
 int __stdcall
-sig_handle (int sig, bool thisproc)
+sig_handle (int sig)
 {
   int rc = 0;
 
@@ -1012,8 +929,7 @@ sig_handle (int sig, bool thisproc)
 
   if (handler == (void *) SIG_DFL)
     {
-      if (sig == SIGCHLD || sig == SIGIO || sig == SIGCONT || sig == SIGWINCH
-          || sig == SIGURG || (thisproc && hExeced && sig == SIGINT))
+      if (sig == SIGCHLD || sig == SIGIO || sig == SIGCONT || sig == SIGWINCH)
 	{
 	  sigproc_printf ("default signal %d ignored", sig);
 	  goto done;
@@ -1034,32 +950,31 @@ sig_handle (int sig, bool thisproc)
   if (handler == (void *) SIG_ERR)
     goto exit_sig;
 
+  if ((sig == SIGCHLD) && (thissig.sa_flags & SA_NOCLDSTOP))
+    goto done;
+
   goto dosig;
 
- stop:
-  /* Eat multiple attempts to STOP */
-  if (ISSTATE (myself, PID_STOPPED))
-    goto done;
+stop:
   handler = (void *) sig_handle_tty_stop;
-  thissig = myself->getsig (SIGSTOP);
 
- dosig:
+dosig:
   /* Dispatch to the appropriate function. */
-  sigproc_printf ("signal %d, about to call %p", sig, handler);
-  rc = setup_handler (sig, handler, thissig);
+  sigproc_printf ("signal %d, about to call %p", sig, thissig.sa_handler);
+  rc = call_handler (sig, thissig, handler);
 
- done:
+done:
   sigproc_printf ("returning %d", rc);
   return rc;
 
- exit_sig:
+exit_sig:
   if (sig == SIGQUIT || sig == SIGABRT)
     {
       CONTEXT c;
       c.ContextFlags = CONTEXT_FULL;
       GetThreadContext (hMainThread, &c);
-      if (!try_to_debug ())
-	stackdump (c.Ebp, 1, 1);
+      stackdump (NULL, &c);
+      try_to_debug ();
       sig |= 0x80;
     }
   sigproc_printf ("signal %d, about to call do_exit", sig);
@@ -1073,15 +988,16 @@ sig_handle (int sig, bool thisproc)
 static void
 signal_exit (int rc)
 {
+  extern HANDLE hExeced;
+
   rc = EXIT_SIGNAL | (rc << 8);
   if (exit_already++)
-    myself->exit (rc);
+    ExitProcess (rc);
 
   /* We'd like to stop the main thread from executing but when we do that it
      causes random, inexplicable hangs.  So, instead, we set up the priority
      of this thread really high so that it should do its thing and then exit. */
   (void) SetThreadPriority (GetCurrentThread (), THREAD_PRIORITY_TIME_CRITICAL);
-  (void) SetThreadPriority (hMainThread, THREAD_PRIORITY_IDLE);
 
   /* Unlock any main thread mutos since we're executing with prejudice. */
   muto *m;
@@ -1099,11 +1015,20 @@ signal_exit (int rc)
   do_exit (rc);
 }
 
+HANDLE NO_COPY pinfo_mutex = NULL;
 HANDLE NO_COPY title_mutex = NULL;
 
 void
 events_init (void)
 {
+  /* pinfo_mutex protects access to process table */
+
+  if (!(pinfo_mutex = CreateMutex (&sec_all_nih, FALSE,
+				   shared_name ("pinfo_mutex", 0))))
+    api_fatal ("catastrophic failure - unable to create pinfo_mutex, %E");
+
+  ProtectHandle (pinfo_mutex);
+
   /* title_mutex protects modification of console title. It's neccessary
      while finding console window handle */
 
@@ -1132,42 +1057,16 @@ events_init (void)
 void
 events_terminate (void)
 {
+//CloseHandle (pinfo_mutex);	// Use implicit close on exit to avoid race
   ForceCloseHandle (title_mutex);
   exit_already = 1;
 }
 
+#define pid_offset (unsigned)(((pinfo *)NULL)->pid)
 extern "C" {
-static int __stdcall
-call_signal_handler_now ()
-{
-  if (!sigsave.sig)
-    {
-      sigproc_printf ("call_signal_handler_now called when no signal active");
-      return 0;
-    }
-
-  int sa_flags = sigsave.sa_flags;
-  sigproc_printf ("sa_flags %p", sa_flags);
-  *sigsave.retaddr_on_stack = sigsave.retaddr;
-  sigdelayed0 ();
-  return sa_flags & SA_RESTART;
-}
-/* This kludge seems to keep a copy of call_signal_handler_now around
-   even when compiling with -finline-functions. */
-static int __stdcall call_signal_handler_now_dummy ()
-  __attribute__((alias ("call_signal_handler_now")));
-};
-
-int
-sigframe::call_signal_handler ()
-{
-  return unregister () ? call_signal_handler_now () : 0;
-
-}
-
-#define pid_offset (unsigned)(((_pinfo *)NULL)->pid)
-extern "C" {
-void __stdcall
+static void __stdcall
+reset_signal_arrived () __attribute__ ((unused));
+static void __stdcall
 reset_signal_arrived ()
 {
   (void) ResetEvent (signal_arrived);
@@ -1178,64 +1077,56 @@ void unused_sig_wrapper ()
 {
 /* Signal cleanup stuff.  Cleans up stack (too bad that we didn't
    prototype signal handlers as __stdcall), calls _set_process_mask
-   to restore any mask, restores any potentially clobbered registers
-   and returns to original caller. */
-__asm__ volatile ("\n\
-	.text								\n\
-_sigreturn:								\n\
-	addl	$4,%%esp	# Remove argument			\n\
-	movl	%%esp,%%ebp						\n\
-	addl	$36,%%ebp						\n\
-	call	_set_process_mask@4					\n\
-									\n\
-	cmpl	$0,%4		# Did a signal come in?			\n\
-	jz	1f		# No, if zero				\n\
-	call	_call_signal_handler_now@0 # yes handle the signal	\n\
-									\n\
-1:	popl	%%eax		# saved errno				\n\
-	testl	%%eax,%%eax	# Is it < 0				\n\
-	jl	2f		# yup.  ignore it			\n\
-	movl	%1,%%ebx						\n\
-	movl	%%eax,(%%ebx)						\n\
-2:	popl	%%eax							\n\
-	popl	%%ebx							\n\
-	popl	%%ecx							\n\
-	popl	%%edx							\n\
-	popl	%%edi							\n\
-	popl	%%esi							\n\
-	popf								\n\
-	popl	%%ebp							\n\
-	ret								\n\
-									\n\
-__no_sig_start:								\n\
-_sigdelayed:								\n\
-	pushl	%2			# original return address	\n\
-_sigdelayed0:								\n\
-	pushl	%%ebp							\n\
-	movl	%%esp,%%ebp						\n\
-	pushf								\n\
-	pushl	%%esi							\n\
-	pushl	%%edi							\n\
-	pushl	%%edx							\n\
-	pushl	%%ecx							\n\
-	pushl	%%ebx							\n\
-	pushl	%%eax							\n\
-	pushl	%7			# saved errno			\n\
-	pushl	%3			# oldmask			\n\
-	pushl	%4			# signal argument		\n\
-	pushl	$_sigreturn						\n\
-									\n\
-	call	_reset_signal_arrived@0					\n\
-	pushl	%5			# signal number			\n\
-	pushl	%8			# newmask			\n\
-	movl	$0,%0			# zero the signal number as a	\n\
-					# flag to the signal handler thread\n\
-					# that it is ok to set up sigsave\n\
-									\n\
-	call	_set_process_mask@4					\n\
-	popl	%%eax							\n\
-	jmp	*%%eax							\n\
-__no_sig_end:								\n\
+   to restore any mask, restores any potentially clobbered registered
+   and returns to orignal caller. */
+__asm__ volatile ("
+	.text
+
+_sigreturn:
+	addl	$4,%%esp	# Remove argument
+	movl	%%esp,%%ebp
+	addl	$36,%%ebp
+	call	_set_process_mask@4
+	popl	%%eax		# saved errno
+	testl	%%eax,%%eax	# Is it < 0
+	jl	1f		# yup.  ignore it
+	movl	%1,%%ebx
+	movl	%%eax,(%%ebx)
+1:	popl	%%eax
+	popl	%%ebx
+	popl	%%ecx
+	popl	%%edx
+	popl	%%edi
+	popl	%%esi
+	popf
+	popl	%%ebp
+	ret
+
+__no_sig_start:
+_sigdelayed:
+	pushl	%2			# original return address
+	pushl	%%ebp
+	movl	%%esp,%%ebp
+	pushf
+	pushl	%%esi
+	pushl	%%edi
+	pushl	%%edx
+	pushl	%%ecx
+	pushl	%%ebx
+	pushl	%%eax
+	pushl	%7			# saved errno
+	pushl	%3			# oldmask
+	pushl	%4			# signal argument
+	pushl	$_sigreturn
+
+	call	_reset_signal_arrived@0
+	movl	$0,%0
+
+	pushl	%8
+	call	_set_process_mask@4
+	jmp	*%5
+__no_sig_end:
+
 " : "=m" (sigsave.sig) : "m" (&_impure_ptr->_errno),
   "g" (sigsave.retaddr), "g" (sigsave.oldmask), "g" (sigsave.sig),
     "g" (sigsave.func), "o" (pid_offset), "g" (sigsave.saved_errno), "g" (sigsave.newmask)

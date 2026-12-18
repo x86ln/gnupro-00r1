@@ -1185,11 +1185,11 @@ typedef struct tagMIXERCONTROLA {
 	CHAR szShortName[MIXER_SHORT_NAME_CHARS];
 	CHAR szName[MIXER_LONG_NAME_CHARS];
 	union {
-		_ANONYMOUS_STRUCT struct {
+		struct {
 			LONG lMinimum;
 			LONG lMaximum;
 		}_STRUCT_NAME(s);
-		_ANONYMOUS_STRUCT struct {
+		struct {
 			DWORD dwMinimum;
 			DWORD dwMaximum;
 		}_STRUCT_NAME(s1);
@@ -1210,11 +1210,11 @@ typedef struct tagMIXERCONTROLW {
 	WCHAR szShortName[MIXER_SHORT_NAME_CHARS];
 	WCHAR szName[MIXER_LONG_NAME_CHARS];
 	union {
-		_ANONYMOUS_STRUCT struct {
+		struct {
 			LONG lMinimum;
 			LONG lMaximum;
 		}_STRUCT_NAME(s);
-		_ANONYMOUS_STRUCT struct {
+		struct {
 			DWORD dwMinimum;
 			DWORD dwMaximum;
 		}_STRUCT_NAME(s1);
@@ -1229,7 +1229,7 @@ typedef struct tagMIXERCONTROLW {
 typedef struct tagMIXERLINECONTROLSA {
 	DWORD cbStruct;
 	DWORD dwLineID;
-	_ANONYMOUS_UNION union {
+	union {
 		DWORD dwControlID;
 		DWORD dwControlType;
 	} DUMMYUNIONNAME;
@@ -1240,7 +1240,7 @@ typedef struct tagMIXERLINECONTROLSA {
 typedef struct tagMIXERLINECONTROLSW {
 	DWORD cbStruct;
 	DWORD dwLineID;
-	_ANONYMOUS_UNION union {
+	union {
 		DWORD dwControlID;
 		DWORD dwControlType;
 	} DUMMYUNIONNAME;
@@ -1252,7 +1252,7 @@ typedef struct tMIXERCONTROLDETAILS {
 	DWORD cbStruct;
 	DWORD dwControlID;
 	DWORD cChannels;
-	_ANONYMOUS_UNION union {
+	union {
 		HWND hwndOwner;
 		DWORD cMultipleItems;
 	} DUMMYUNIONNAME;

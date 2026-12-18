@@ -5291,26 +5291,6 @@ pop_init_level (implicit)
 
   p = constructor_stack;
 
-  /* Error for initializing a zero-length array member in an inappropriate
-     context.  */
-  if (constructor_type && constructor_fields
-      && TREE_CODE (constructor_type) == ARRAY_TYPE
-      && integer_zerop (TYPE_SIZE (constructor_type)))
-    {
-      /* Silently discard empty initializations.  The parser will already
-	 pedwarned for empty brackets.  */
-      if (integer_zerop (constructor_unfilled_index))
-	constructor_type = NULL_TREE;
-      else if (constructor_depth > 2
-	       /* ??? This should be an error.  Unfortunately, there are users
-		  putting zero-length arrays inside unions, and hence we can
-		  have a depth of three here.  To avoid too much trouble, we
-		  try to handle this gracefully and avoid the warning.  */
-	       && ! (constructor_depth == 3
-		     && TREE_CODE (p->type) == UNION_TYPE))
-	error_init ("initialization of zero-length array member in a nested context");
-    }
-
   if (constructor_type != 0)
     size = int_size_in_bytes (constructor_type);
 

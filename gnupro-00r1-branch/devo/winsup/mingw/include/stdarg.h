@@ -23,12 +23,12 @@
  *
  *  This code is distributed in the hope that it will be useful but
  *  WITHOUT ANY WARRANTY. ALL WARRANTIES, EXPRESS OR IMPLIED ARE HEREBY
- *  DISCLAIMED. This includes but is not limited to warranties of
+ *  DISCLAMED. This includes but is not limited to warranties of
  *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
  *
- * $Revision: 1.6.6.1 $
- * $Author: release $
- * $Date: 2003/02/04 03:02:13 $
+ * $Revision: 1.6 $
+ * $Author: cgf $
+ * $Date: 2000/06/22 19:09:50 $
  *
  */
 
@@ -52,12 +52,9 @@
 
 #ifndef	_VA_LIST
 #define _VA_LIST
-#if defined __GNUC__ && __GNUC__ >= 3
-typedef __builtin_va_list va_list;
-#else
 typedef char* va_list;
 #endif
-#endif
+
 
 /*
  * Amount of space required in an argument list (ie. the stack) for an

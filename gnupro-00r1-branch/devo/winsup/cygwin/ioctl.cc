@@ -1,6 +1,6 @@
 /* ioctl.cc: ioctl routines.
 
-   Copyright 1996, 1998, 1999, 2000, 2001, 2002 Red Hat, Inc.
+   Copyright 1996, 1998 Cygnus Solutions.
 
    Written by Doug Evans of Cygnus Support
    dje@cygnus.com
@@ -11,43 +11,34 @@ This software is a copyrighted work licensed under the terms of the
 Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
 details. */
 
-#include "winsup.h"
 #include <sys/ioctl.h>
 #include <errno.h>
-#include "cygerrno.h"
-#include "security.h"
-#include "fhandler.h"
-#include "path.h"
-#include "dtable.h"
-#include "cygheap.h"
-#include <sys/termios.h>
+#include "winsup.h"
 
-extern "C" int
-ioctl (int fd, int cmd, ...)
+extern "C"
+int
+ioctl (int fd, int cmd, void *buf)
 {
-  cygheap_fdget cfd (fd);
-  if (cfd < 0)
-    return -1;
-
-  /* check for optional mode argument */
-  va_list ap;
-  va_start (ap, cmd);
-  char *argp = va_arg (ap, char *);
-  va_end (ap);
+  if (dtable.not_open (fd))
+    {
+      set_errno (EBADF);
+      return -1;
+    }
 
   debug_printf ("fd %d, cmd %x\n", fd, cmd);
-  if (cfd->is_tty () && cfd->get_device () != FH_PTYM)
+  fhandler_base *fh = dtable[fd];
+  if (fh->is_tty () && fh->get_device () != FH_PTYM)
     switch (cmd)
       {
 	case TCGETA:
-	  return tcgetattr (fd, (struct termios *) argp);
+	  return tcgetattr (fd, (struct termios *) buf);
 	case TCSETA:
-	  return tcsetattr (fd, TCSANOW, (struct termios *) argp);
+	  return tcsetattr (fd, TCSANOW, (struct termios *) buf);
 	case TCSETAW:
-	  return tcsetattr (fd, TCSADRAIN, (struct termios *) argp);
+	  return tcsetattr (fd, TCSADRAIN, (struct termios *) buf);
 	case TCSETAF:
-	  return tcsetattr (fd, TCSAFLUSH, (struct termios *) argp);
+	  return tcsetattr (fd, TCSAFLUSH, (struct termios *) buf);
       }
 
-  return cfd->ioctl (cmd, argp);
+  return fh->ioctl (cmd, buf);
 }

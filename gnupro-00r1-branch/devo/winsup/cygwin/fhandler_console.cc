@@ -1,6 +1,6 @@
 /* fhandler_console.cc
 
-   Copyright 1996, 1997, 1998, 1999, 2000, 2001 Red Hat, Inc.
+   Copyright 1996, 1997, 1998, 1999, 2000 Cygnus Solutions.
 
 This file is part of Cygwin.
 
@@ -8,76 +8,20 @@ This software is a copyrighted work licensed under the terms of the
 Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
 details. */
 
-#include "winsup.h"
+/* FIXMES:
+   Should the constructor call tcinit() explicitly rather than having
+   it sprinkled throughout here? */
+
 #include <sys/termios.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <fcntl.h>
 #include <errno.h>
 #include <unistd.h>
+#include "winsup.h"
 #include <wingdi.h>
 #include <winuser.h>
-#include <wincon.h>
-#include <winnls.h>	// MultiByteToWideChar () and friends
 #include <ctype.h>
-#include <sys/cygwin.h>
-#include "cygerrno.h"
-#include "security.h"
-#include "fhandler.h"
-#include "path.h"
-#include "dtable.h"
-#include "cygheap.h"
-#include "sync.h"
-#include "sigproc.h"
-#include "pinfo.h"
-#include "shared_info.h"
-
-#define CONVERT_LIMIT 4096
-
-/* The codepages are resolved here instead of using CP_ACP and
-   CP_OEMCP, so that they can later be compared for equality. */
-inline UINT
-cp_get_internal ()
-{
-  return current_codepage == ansi_cp ? GetACP() : GetOEMCP();
-}
-
-static BOOL
-cp_convert (UINT destcp, char * dest, UINT srccp, const char * src, DWORD size)
-{
-  if (!size)
-    /* no action */;
-  else if (destcp == srccp)
-    {
-      if (dest != src)
-	memcpy (dest, src, size);
-    }
-  else
-    {
-      WCHAR wbuffer[CONVERT_LIMIT]; /* same size as the maximum input, s.b. */
-      if (!MultiByteToWideChar (srccp, 0, src, size, wbuffer, sizeof (wbuffer)))
-	return FALSE;
-      if (!WideCharToMultiByte (destcp, 0, wbuffer, size, dest, size,
-				NULL, NULL))
-	return FALSE;
-    }
-  return TRUE;
-}
-
-/* The results of GetConsoleCP() and GetConsoleOutputCP() cannot be
-   cached, because a program or the user can change these values at
-   any time. */
-inline BOOL
-con_to_str (char *d, const char *s, DWORD sz)
-{
-  return cp_convert (cp_get_internal (), d, GetConsoleCP (), s, sz);
-}
-
-inline BOOL
-str_to_con (char *d, const char *s, DWORD sz)
-{
-  return cp_convert (GetConsoleOutputCP (), d, cp_get_internal (), s, sz);
-}
 
 /*
  * Scroll the screen context.
@@ -86,6 +30,10 @@ str_to_con (char *d, const char *s, DWORD sz)
  * xn, yn - new ul corner
  * Negative values represents current screen dimensions
  */
+static struct
+    {
+      short Top, Bottom;
+    } scroll_region = {0, -1};
 
 #define srTop (info.winTop + scroll_region.Top)
 #define srBottom ((scroll_region.Bottom < 0) ? info.winBottom : info.winTop + scroll_region.Bottom)
@@ -94,33 +42,25 @@ str_to_con (char *d, const char *s, DWORD sz)
 
 const char * get_nonascii_key (INPUT_RECORD&, char *);
 
+HANDLE console_shared_h;
+
 static tty_min NO_COPY *shared_console_info = NULL;
 
 /* Allocate and initialize the shared record for the current console.
    Returns a pointer to shared_console_info. */
-static tty_min *
-get_tty_stuff (int flags = 0)
+static __inline tty_min *
+get_tty_stuff (int force = 0)
 {
-  if (shared_console_info)
+  if (shared_console_info && !force)
     return shared_console_info;
 
-  shared_console_info = (tty_min *) open_shared (NULL, 0, cygheap->console_h,
+  shared_console_info = (tty_min *) open_shared (NULL, console_shared_h,
 						 sizeof (*shared_console_info),
 						 NULL);
-  ProtectHandle (cygheap->console_h);
-  if (!shared_console_info->ntty)
-    {
-      shared_console_info->setntty (TTY_CONSOLE);
-      shared_console_info->setsid (myself->sid);
-      shared_console_info->set_ctty (TTY_CONSOLE, flags);
-    }
+  ProtectHandle (console_shared_h);
+  shared_console_info->setntty (TTY_CONSOLE);
+  shared_console_info->setsid (myself->sid);
   return shared_console_info;
-}
-
-void
-set_console_ctty ()
-{
-  (void) get_tty_stuff ();
 }
 
 /* Return the tty structure associated with a given tty number.  If the
@@ -170,34 +110,29 @@ set_console_state_for_spawn ()
   return 1;
 }
 
-BOOL
-fhandler_console::set_raw_win32_keyboard_mode (BOOL new_mode)
-{
-  BOOL old_mode = raw_win32_keyboard_mode;
-  raw_win32_keyboard_mode = new_mode;
-  syscall_printf ("raw keyboard mode %sabled", raw_win32_keyboard_mode ? "en" : "dis");
-  return old_mode;
-};
-
 void
 fhandler_console::set_cursor_maybe ()
 {
   CONSOLE_SCREEN_BUFFER_INFO now;
+  static CONSOLE_SCREEN_BUFFER_INFO last = {{0, 0}, {-1, -1}, 0, {0, 0}, {0, 0}};
 
-  if (!GetConsoleScreenBufferInfo (get_output_handle (), &now))
+  if (!GetConsoleScreenBufferInfo (get_output_handle(), &now))
     return;
 
-  if (dwLastCursorPosition.X != now.dwCursorPosition.X ||
-      dwLastCursorPosition.Y != now.dwCursorPosition.Y)
+  if (last.dwCursorPosition.X != now.dwCursorPosition.X ||
+      last.dwCursorPosition.Y != now.dwCursorPosition.Y)
     {
-      SetConsoleCursorPosition (get_output_handle (), now.dwCursorPosition);
-      dwLastCursorPosition = now.dwCursorPosition;
+      (void) SetConsoleCursorPosition (get_output_handle (), now.dwCursorPosition);
+      last.dwCursorPosition = now.dwCursorPosition;
     }
 }
 
-int __stdcall
+int
 fhandler_console::read (void *pv, size_t buflen)
 {
+  if (!buflen)
+    return 0;
+
   HANDLE h = get_io_handle ();
 
 #define buf ((char *) pv)
@@ -212,7 +147,7 @@ fhandler_console::read (void *pv, size_t buflen)
 
   HANDLE w4[2];
   DWORD nwait;
-  char tmp[60];
+  char tmp[17];
 
   w4[0] = h;
   if (iscygthread ())
@@ -226,7 +161,7 @@ fhandler_console::read (void *pv, size_t buflen)
   for (;;)
     {
       int bgres;
-      if ((bgres = bg_check (SIGTTIN)) <= bg_eof)
+      if ((bgres = bg_check (SIGTTIN)) <= 0)
 	return bgres;
 
       set_cursor_maybe ();	/* to make cursor appear on the screen immediately */
@@ -235,7 +170,8 @@ fhandler_console::read (void *pv, size_t buflen)
 	case WAIT_OBJECT_0:
 	  break;
 	case WAIT_OBJECT_0 + 1:
-	  goto sig_exit;
+	  set_sig_errno (EINTR);
+	  return -1;
 	default:
 	  __seterrno ();
 	  return -1;
@@ -243,204 +179,58 @@ fhandler_console::read (void *pv, size_t buflen)
 
       DWORD nread;
       INPUT_RECORD input_rec;
-      const char *toadd = NULL;
+      const char *toadd;
 
       if (!ReadConsoleInput (h, &input_rec, 1, &nread))
 	{
-	  __seterrno ();
 	  syscall_printf ("ReadConsoleInput failed, %E");
+	  __seterrno ();
 	  return -1;		/* seems to be failure */
 	}
 
-      /* check the event that occurred */
-      switch (input_rec.EventType)
-	{
-	case KEY_EVENT:
-#define virtual_key_code (input_rec.Event.KeyEvent.wVirtualKeyCode)
-#define control_key_state (input_rec.Event.KeyEvent.dwControlKeyState)
-
-#ifdef DEBUGGING
-	  /* allow manual switching to/from raw mode via ctrl-alt-scrolllock */
-	  if (input_rec.Event.KeyEvent.bKeyDown &&
-	      virtual_key_code == VK_SCROLL &&
-	      control_key_state & (LEFT_ALT_PRESSED | LEFT_CTRL_PRESSED) == LEFT_ALT_PRESSED | LEFT_CTRL_PRESSED
-	    )
-	    {
-	      set_raw_win32_keyboard_mode (!raw_win32_keyboard_mode);
-	      continue;
-	    }
-#endif
-
-	  if (raw_win32_keyboard_mode)
-	    {
-	      __small_sprintf (tmp, "\033{%u;%u;%u;%u;%u;%luK",
-				    input_rec.Event.KeyEvent.bKeyDown,
-				    input_rec.Event.KeyEvent.wRepeatCount,
-				    input_rec.Event.KeyEvent.wVirtualKeyCode,
-				    input_rec.Event.KeyEvent.wVirtualScanCode,
-				    input_rec.Event.KeyEvent.uChar.UnicodeChar,
-				    input_rec.Event.KeyEvent.dwControlKeyState);
-	      toadd = tmp;
-	      nread = strlen (toadd);
-	      break;
-	    }
-
-	  if (!input_rec.Event.KeyEvent.bKeyDown)
-	    continue;
-
 #define ich (input_rec.Event.KeyEvent.uChar.AsciiChar)
 #define wch (input_rec.Event.KeyEvent.uChar.UnicodeChar)
-#define ALT_PRESSED (LEFT_ALT_PRESSED | RIGHT_ALT_PRESSED)
-#define CTRL_PRESSED (LEFT_CTRL_PRESSED | RIGHT_CTRL_PRESSED)
 
-	  if (wch == 0 ||
-	      /* arrow/function keys */
-	      (input_rec.Event.KeyEvent.dwControlKeyState & ENHANCED_KEY))
-	    {
-	      toadd = get_nonascii_key (input_rec, tmp);
-	      if (!toadd)
-		continue;
-	      nread = strlen (toadd);
-	    }
-	  else
-	    {
-	      tmp[1] = ich;
-	      /* Need this check since US code page seems to have a bug when
-		 converting a CTRL-U. */
-	      if ((unsigned char) ich > 0x7f)
-		con_to_str (tmp + 1, tmp + 1, 1);
-	      /* Determine if the keystroke is modified by META.  The tricky
-		 part is to distinguish whether the right Alt key should be
-		 recognized as Alt, or as AltGr. */
-	      bool meta;
-	      if (wincap.altgr_is_ctrl_alt ())
-		/* WinNT: AltGr is reported as Ctrl+Alt, and Ctrl+Alt is
-		   treated just like AltGr.  However, if Ctrl+Alt+key generates
-		   an ASCII control character, interpret is as META. */
-		meta = (control_key_state & ALT_PRESSED) != 0
-		       && ((control_key_state & CTRL_PRESSED) == 0
-			   || (ich >= 0 && ich <= 0x1f || ich == 0x7f));
-	      else
-		/* Win9x: there's no way to distinguish Alt from AltGr, so rely
-		   on meta_mask heuristic (see fhandler_console constructor). */
-		meta = (control_key_state & meta_mask) != 0;
-	      if (!meta)
-		toadd = tmp + 1;
-	      else
-		{
-		  tmp[0] = '\033';
-		  tmp[1] = cyg_tolower (tmp[1]);
-		  toadd = tmp;
-		  nread++;
-		}
-	    }
-#undef ich
-#undef wch
-#undef ALT_PRESSED
-#undef CTRL_PRESSED
-	  break;
+      /* check if we're just disposing of this one */
 
-	case MOUSE_EVENT:
-	  if (use_mouse)
-	    {
-	      MOUSE_EVENT_RECORD & mouse_event = input_rec.Event.MouseEvent;
-
-	      /* Treat the double-click event like a regular button press */
-	      if (mouse_event.dwEventFlags == DOUBLE_CLICK)
-		{
-		  syscall_printf ("mouse: double-click -> click");
-		  mouse_event.dwEventFlags = 0;
-		}
-
-	      /* Did something other than a click occur? */
-	      if (mouse_event.dwEventFlags)
-		continue;
-
-	      /* If the mouse event occurred out of the area we can handle,
-		 ignore it. */
-	      int x = mouse_event.dwMousePosition.X;
-	      int y = mouse_event.dwMousePosition.Y;
-	      if ((x + ' ' + 1 > 0xFF) || (y + ' ' + 1 > 0xFF))
-		{
-		  syscall_printf ("mouse: position out of range");
-		  continue;
-		}
-
-	      /* Ignore unimportant mouse buttons */
-	      mouse_event.dwButtonState &= 0x7;
-
-	      /* This code assumes Windows never reports multiple button
-		 events at the same time. */
-	      int b = 0;
-	      char sz[32];
-	      if (mouse_event.dwButtonState == dwLastButtonState)
-		{
-		  syscall_printf ("mouse: button state unchanged");
-		  continue;
-		}
-	      else if (mouse_event.dwButtonState < dwLastButtonState)
-		{
-		  b = 3;
-		  strcpy (sz, "btn up");
-		}
-	      else if ((mouse_event.dwButtonState & 1) != (dwLastButtonState & 1))
-		{
-		  b = 0;
-		  strcpy (sz, "btn1 down");
-		}
-	      else if ((mouse_event.dwButtonState & 2) != (dwLastButtonState & 2))
-		{
-		  b = 1;
-		  strcpy (sz, "btn2 down");
-		}
-	      else if ((mouse_event.dwButtonState & 4) != (dwLastButtonState & 4))
-		{
-		  b = 2;
-		  strcpy (sz, "btn3 down");
-		}
-
-	      /* Remember the current button state */
-	      dwLastButtonState = mouse_event.dwButtonState;
-
-	      /* If a button was pressed, remember the modifiers */
-	      if (b != 3)
-		{
-		  nModifiers = 0;
-		  if (mouse_event.dwControlKeyState & SHIFT_PRESSED)
-		    nModifiers |= 0x4;
-		  if (mouse_event.dwControlKeyState & (RIGHT_ALT_PRESSED|LEFT_ALT_PRESSED))
-		    nModifiers |= 0x8;
-		  if (mouse_event.dwControlKeyState & (RIGHT_CTRL_PRESSED|LEFT_CTRL_PRESSED))
-		    nModifiers |= 0x10;
-		}
-
-	      b |= nModifiers;
-
-	      /* We can now create the code. */
-	      sprintf (tmp, "\033[M%c%c%c", b + ' ', x + ' ' + 1, y + ' ' + 1);
-	      syscall_printf ("mouse: %s at (%d,%d)", sz, x, y);
-
-	      toadd = tmp;
-	      nread = 6;
-	    }
-	  break;
-
-	case WINDOW_BUFFER_SIZE_EVENT:
+      if (input_rec.EventType == WINDOW_BUFFER_SIZE_EVENT)
+	{
 	  kill_pgrp (tc->getpgid (), SIGWINCH);
 	  continue;
-
-	default:
-	  continue;
 	}
+      if (input_rec.EventType != KEY_EVENT ||
+	  !input_rec.Event.KeyEvent.bKeyDown)
+	continue;
 
-      if (toadd)
+      if (wch == 0 ||
+	  /* arrow/function keys */
+	  (input_rec.Event.KeyEvent.dwControlKeyState & ENHANCED_KEY))
 	{
-	  int res = line_edit (toadd, nread);
-	  if (res < 0)
-	    goto sig_exit;
-	  else if (res)
-	    break;
+	  toadd = get_nonascii_key (input_rec, tmp);
+	  if (!toadd)
+	    continue;
+	  nread = strlen (toadd);
 	}
+      else
+	{
+	  tmp[1] = ich;
+	  /* Need this check since US code page seems to have a bug when
+	     converting a CTRL-U. */
+	  if ((unsigned char)ich > 0x7f)
+	    OemToCharBuff (tmp + 1, tmp + 1, 1);
+	  if (!(input_rec.Event.KeyEvent.dwControlKeyState & LEFT_ALT_PRESSED))
+	    toadd = tmp + 1;
+	  else
+	    {
+	      tmp[0] = '\033';
+	      tmp[1] = tolower (tmp[1]);
+	      toadd = tmp;
+	      nread++;
+	    }
+	}
+
+      if (line_edit (toadd, nread))
+	break;
 #undef ich
     }
 
@@ -455,18 +245,16 @@ fhandler_console::read (void *pv, size_t buflen)
 #undef buf
 
   return copied_chars;
-
- sig_exit:
-  set_sig_errno (EINTR);
-  return -1;
 }
 
-void
-fhandler_console::set_input_state ()
-{
-  if (TTYISSETF (RSTCONS))
-    input_tcsetattr (0, &tc->ti);
-}
+static struct
+  {
+    SHORT winTop;
+    SHORT winBottom;
+    COORD dwWinSize;
+    COORD dwCursorPosition;
+    WORD wAttributes;
+  } info;
 
 BOOL
 fhandler_console::fillin_info (void)
@@ -474,13 +262,12 @@ fhandler_console::fillin_info (void)
   BOOL ret;
   CONSOLE_SCREEN_BUFFER_INFO linfo;
 
-  if ((ret = GetConsoleScreenBufferInfo (get_output_handle (), &linfo)))
+  if ((ret = GetConsoleScreenBufferInfo (get_output_handle(), &linfo)))
     {
       info.winTop = linfo.srWindow.Top;
       info.winBottom = linfo.srWindow.Bottom;
       info.dwWinSize.Y = 1 + linfo.srWindow.Bottom - linfo.srWindow.Top;
       info.dwWinSize.X = 1 + linfo.srWindow.Right - linfo.srWindow.Left;
-      info.dwBufferSize = linfo.dwSize;
       info.dwCursorPosition = linfo.dwCursorPosition;
       info.wAttributes = linfo.wAttributes;
     }
@@ -525,7 +312,7 @@ fhandler_console::scroll_screen (int x1, int y1, int x2, int y2, int xn, int yn)
   else
     dest.Y = yn > 0 ? yn : info.winBottom;
   fill.Char.AsciiChar = ' ';
-  fill.Attributes = current_win32_attr;
+  fill.Attributes = default_color;
   ScrollConsoleScreenBuffer (get_output_handle (), &sr1, &sr2, dest, &fill);
 
   /* ScrollConsoleScreenBuffer on Windows 95 is buggy - when scroll distance
@@ -539,11 +326,11 @@ fhandler_console::scroll_screen (int x1, int y1, int x2, int y2, int xn, int yn)
 }
 
 int
-fhandler_console::open (path_conv *, int flags, mode_t)
+fhandler_console::open (const char *, int flags, mode_t)
 {
   HANDLE h;
 
-  tcinit (get_tty_stuff (flags));
+  tcinit (get_tty_stuff ());
 
   set_io_handle (INVALID_HANDLE_VALUE);
   set_output_handle (INVALID_HANDLE_VALUE);
@@ -564,7 +351,7 @@ fhandler_console::open (path_conv *, int flags, mode_t)
   set_r_no_interrupt (1);	// Handled explicitly in read code
 
   h = CreateFileA ("CONOUT$", GENERIC_READ|GENERIC_WRITE,
-		   FILE_SHARE_READ | FILE_SHARE_WRITE, &sec_none,
+		   FILE_SHARE_WRITE | FILE_SHARE_WRITE, &sec_none,
 		   OPEN_EXISTING, 0, 0);
 
   if (h == INVALID_HANDLE_VALUE)
@@ -577,18 +364,16 @@ fhandler_console::open (path_conv *, int flags, mode_t)
   if (fillin_info ())
     default_color = info.wAttributes;
 
-  set_default_attr ();
-
   DWORD cflags;
   if (GetConsoleMode (get_io_handle (), &cflags))
     {
       cflags |= ENABLE_PROCESSED_INPUT;
-      SetConsoleMode (get_io_handle (), ENABLE_WINDOW_INPUT | ENABLE_MOUSE_INPUT | cflags);
+      SetConsoleMode (get_io_handle (), ENABLE_WINDOW_INPUT | cflags);
     }
 
   TTYCLEARF (RSTCONS);
-  set_open_status ();
-  debug_printf ("opened conin$ %p, conout$ %p",
+  set_ctty (TTY_CONSOLE, flags);
+  debug_printf("opened conin$ %p, conout$ %p",
 		get_io_handle (), get_output_handle ());
 
   return 1;
@@ -614,49 +399,11 @@ fhandler_console::dup (fhandler_base *child)
 {
   fhandler_console *fhc = (fhandler_console *) child;
 
-  if (!fhc->open (NULL, get_flags () & ~O_NOCTTY, 0))
+  if (!fhc->open(get_name (), get_flags (), 0))
     system_printf ("error opening console, %E");
 
-  fhc->default_color = default_color;
-  fhc->underline_color = underline_color;
-  fhc->dim_color = dim_color;
   fhc->state_ = state_;
-  fhc->nargs_ = nargs_;
-  for (int i = 0; i < MAXARGS; i++)
-    fhc->args_[i] = args_[i];
-  fhc->rarg = rarg;
-  fhc->saw_question_mark = saw_question_mark;
-
-  strncpy (fhc->my_title_buf, my_title_buf, TITLESIZE + 1) ;
-
-  fhc->current_win32_attr = current_win32_attr;
-  fhc->intensity = intensity;
-  fhc->underline = underline;
-  fhc->blink = blink;
-  fhc->reverse = reverse;
-  fhc->fg = fg;
-  fhc->bg = bg;
-
-  fhc->savex = savex;
-  fhc->savey = savey;
-
-  fhc->savebufsiz = savebufsiz;
-  if (savebuf)
-    {
-      fhc->savebuf = (PCHAR_INFO) cmalloc (HEAP_1_BUF, sizeof (CHAR_INFO) *
-					  savebufsiz.X * savebufsiz.Y);
-      memcpy (fhc->savebuf, savebuf, sizeof (CHAR_INFO) *
-				     savebufsiz.X * savebufsiz.Y);
-    }
-
-  fhc->scroll_region = scroll_region;
-  fhc->dwLastCursorPosition = dwLastCursorPosition;
-  fhc->dwLastButtonState = dwLastButtonState;
-  fhc->nModifiers = nModifiers;
-
-  fhc->insert_mode = insert_mode;
-  fhc->use_mouse = use_mouse;
-  fhc->raw_win32_keyboard_mode = raw_win32_keyboard_mode;
+  fhc->default_color = default_color;
 
   return 0;
 }
@@ -784,7 +531,7 @@ fhandler_console::input_tcsetattr (int, struct termios const *t)
       tc->ti.c_lflag = 0;
     }
 
-  flags |= ENABLE_WINDOW_INPUT | ENABLE_MOUSE_INPUT;
+  flags |= ENABLE_WINDOW_INPUT;
 
   int res;
   if (flags == oflags)
@@ -855,75 +602,16 @@ fhandler_console::tcgetattr (struct termios *t)
   return res;
 }
 
-fhandler_console::fhandler_console () :
-  fhandler_termios (FH_CONSOLE, -1),
-  default_color (FOREGROUND_RED | FOREGROUND_GREEN | FOREGROUND_BLUE),
-  underline_color (FOREGROUND_GREEN | FOREGROUND_BLUE),
-  dim_color (FOREGROUND_RED | FOREGROUND_GREEN | FOREGROUND_BLUE),
-  meta_mask (LEFT_ALT_PRESSED), state_ (normal), nargs_ (0), savex (0),
-  savey (0), savebuf (NULL), dwLastButtonState (0), nModifiers (0),
-  insert_mode (false), use_mouse (false), raw_win32_keyboard_mode (false)
-{
-  for (int i = 0; i < MAXARGS; i++) args_ [i] = 0;
-  savebufsiz.X = savebufsiz.Y = 0;
-  scroll_region.Top = 0;
-  scroll_region.Bottom = -1;
-  dwLastCursorPosition.X = -1;
-  dwLastCursorPosition.Y = -1;
-  /* Set the mask that determines if an input keystroke is modified by
-     META.  We set this based on the keyboard layout language loaded
-     for the current thread.  The left <ALT> key always generates
-     META, but the right <ALT> key only generates META if we are using
-     an English keyboard because many "international" keyboards
-     replace common shell symbols ('[', '{', etc.) with accented
-     language-specific characters (umlaut, accent grave, etc.).  On
-     these keyboards right <ALT> (called AltGr) is used to produce the
-     shell symbols and should not be interpreted as META. */
-  if (PRIMARYLANGID (LOWORD (GetKeyboardLayout (0))) == LANG_ENGLISH)
-    meta_mask |= RIGHT_ALT_PRESSED;
+/*
+ * Constructor.
+ */
 
-}
-
-#define FOREGROUND_ATTR_MASK (FOREGROUND_RED | FOREGROUND_GREEN | \
-			      FOREGROUND_BLUE | FOREGROUND_INTENSITY)
-#define BACKGROUND_ATTR_MASK (BACKGROUND_RED | BACKGROUND_GREEN | \
-			      BACKGROUND_BLUE | BACKGROUND_INTENSITY)
-void
-fhandler_console::set_default_attr ()
+fhandler_console::fhandler_console (const char *name) :
+  fhandler_termios (FH_CONSOLE, name, -1)
 {
-  blink = underline = reverse = FALSE;
-  intensity = INTENSITY_NORMAL;
-  fg = default_color & FOREGROUND_ATTR_MASK;
-  bg = default_color & BACKGROUND_ATTR_MASK;
-  current_win32_attr = get_win32_attr ();
-  SetConsoleTextAttribute (get_output_handle (), current_win32_attr);
-}
-
-WORD
-fhandler_console::get_win32_attr ()
-{
-  WORD win_fg = fg;
-  WORD win_bg = bg;
-  if (reverse)
-    {
-      WORD save_fg = win_fg;
-      win_fg = (win_bg & BACKGROUND_RED   ? FOREGROUND_RED   : 0) |
-	       (win_bg & BACKGROUND_GREEN ? FOREGROUND_GREEN : 0) |
-	       (win_bg & BACKGROUND_BLUE  ? FOREGROUND_BLUE  : 0) |
-	       (win_fg & FOREGROUND_INTENSITY);
-      win_bg = (save_fg & FOREGROUND_RED   ? BACKGROUND_RED   : 0) |
-	       (save_fg & FOREGROUND_GREEN ? BACKGROUND_GREEN : 0) |
-	       (save_fg & FOREGROUND_BLUE  ? BACKGROUND_BLUE  : 0) |
-	       (win_bg & BACKGROUND_INTENSITY);
-    }
-  if (underline) win_fg = underline_color;
-  /* emulate blink with bright background */
-  if (blink) win_bg |= BACKGROUND_INTENSITY;
-  if (intensity == INTENSITY_INVISIBLE)
-    win_fg = win_bg;
-  else if (intensity == INTENSITY_BOLD)
-    win_fg |= FOREGROUND_INTENSITY;
-  return (win_fg | win_bg);
+  set_cb (sizeof *this);
+  state_ = normal;
+  set_need_fork_fixup ();
 }
 
 /*
@@ -940,17 +628,17 @@ fhandler_console::clear_screen (int x1, int y1, int x2, int y2)
   (void)fillin_info ();
 
   if (x1 < 0)
-    x1 = info.dwWinSize.X - 1;
+    x1 = info.dwWinSize.X-1;
   if (y1 < 0)
     y1 = info.winBottom;
   if (x2 < 0)
-    x2 = info.dwWinSize.X - 1;
+    x2 = info.dwWinSize.X-1;
   if (y2 < 0)
     y2 = info.winBottom;
 
-  num = abs (y1 - y2) * info.dwBufferSize.X + abs (x1 - x2) + 1;
+  num = abs (y1 - y2) * info.dwWinSize.X + abs (x1 - x2) + 1;
 
-  if ((y2 * info.dwBufferSize.X + x2) > (y1 * info.dwBufferSize.X + x1))
+  if ((y2 * info.dwWinSize.X + x2) > (y1 * info.dwWinSize.X + x1))
     {
       tlc.X = x1;
       tlc.Y = y1;
@@ -965,7 +653,7 @@ fhandler_console::clear_screen (int x1, int y1, int x2, int y2)
 			       tlc,
 			       &done);
   FillConsoleOutputAttribute (get_output_handle (),
-			       current_win32_attr,
+			       default_color,
 			       num,
 			       tlc,
 			       &done);
@@ -1033,7 +721,7 @@ static const char base_chars[256] =
 /*10 11 12 13 14 15 16 17 */ NOR, NOR, ERR, ERR, ERR, ERR, ERR, ERR,
 /*18 19 1A 1B 1C 1D 1E 1F */ NOR, NOR, ERR, ESC, ERR, ERR, ERR, ERR,
 /*   !  "  #  $  %  &  '  */ NOR, NOR, NOR, NOR, NOR, NOR, NOR, NOR,
-/*()  *  +  ,  -  .  /  */ NOR, NOR, NOR, NOR, NOR, NOR, NOR, NOR,
+/*(  )  *  +  ,  -  .  /  */ NOR, NOR, NOR, NOR, NOR, NOR, NOR, NOR,
 /*0  1  2  3  4  5  6  7  */ NOR, NOR, NOR, NOR, NOR, NOR, NOR, NOR,
 /*8  9  :  ;  <  =  >  ?  */ NOR, NOR, NOR, NOR, NOR, NOR, NOR, NOR,
 /*@  A  B  C  D  E  F  G  */ NOR, NOR, NOR, NOR, NOR, NOR, NOR, NOR,
@@ -1061,9 +749,20 @@ static const char base_chars[256] =
 /*F0 F1 F2 F3 F4 F5 F6 F7 */ NOR, NOR, NOR, NOR, NOR, NOR, NOR, NOR,
 /*F8 F9 FA FB FC FD FE FF */ NOR, NOR, NOR, NOR, NOR, NOR, NOR, NOR };
 
+/*#define syscall_printf small_printf*/
+
+static int savex, savey; /* for CSI s, CSI u */
+
 void
 fhandler_console::char_command (char c)
 {
+  // Keep the background intensity with the colr since there doesn't seem
+  // to be a way to set this with termcap/terminfo.
+  static int fg = default_color & (FOREGROUND_BLUE | FOREGROUND_GREEN |
+				   FOREGROUND_RED),
+	     bg = default_color & (BACKGROUND_BLUE | BACKGROUND_GREEN |
+				   BACKGROUND_RED | BACKGROUND_INTENSITY),
+			 bold = default_color & FOREGROUND_INTENSITY;
   int x, y;
   char buf[40];
 
@@ -1076,31 +775,59 @@ fhandler_console::char_command (char c)
 	 switch (args_[i])
 	   {
 	     case 0:    /* normal color */
-	       set_default_attr ();
+	       fg = default_color & (FOREGROUND_BLUE | FOREGROUND_GREEN |
+				     FOREGROUND_RED);
+	       bg = default_color & (BACKGROUND_BLUE | BACKGROUND_GREEN |
+				     BACKGROUND_RED | BACKGROUND_INTENSITY);
+	       bold = default_color & FOREGROUND_INTENSITY;
 	       break;
 	     case 1:    /* bold */
-	       intensity = INTENSITY_BOLD;
+	       fg = default_color & (FOREGROUND_BLUE | FOREGROUND_GREEN |
+				     FOREGROUND_RED);
+	       bg = default_color & (BACKGROUND_BLUE | BACKGROUND_GREEN |
+				     BACKGROUND_RED | BACKGROUND_INTENSITY);
+	       bold = FOREGROUND_INTENSITY;
 	       break;
-	     case 4:
-	       underline = 1;
+	     case 4:    /* underline - simulate with cyan */
+	       fg = FOREGROUND_BLUE | FOREGROUND_GREEN;
+	       bg = default_color & (BACKGROUND_BLUE | BACKGROUND_GREEN |
+				     BACKGROUND_RED | BACKGROUND_INTENSITY);
+	       bold = default_color & FOREGROUND_INTENSITY;
 	       break;
 	     case 5:    /* blink mode */
-	       blink = TRUE;
+	       fg = default_color & (FOREGROUND_BLUE | FOREGROUND_GREEN |
+				     FOREGROUND_RED);
+	       bg = default_color & (BACKGROUND_BLUE | BACKGROUND_GREEN |
+				     BACKGROUND_RED | BACKGROUND_INTENSITY);
+	       bold = default_color & FOREGROUND_INTENSITY;
 	       break;
 	     case 7:    /* reverse */
-	       reverse = TRUE;
+	       fg = (default_color & BACKGROUND_BLUE) ? FOREGROUND_BLUE : 0;
+	       fg |= (default_color & BACKGROUND_GREEN) ? FOREGROUND_GREEN : 0;
+	       fg |= (default_color & BACKGROUND_RED) ? FOREGROUND_RED : 0;
+	       fg |= (default_color & BACKGROUND_INTENSITY) ?
+					     FOREGROUND_INTENSITY : 0;
+	       bg = (default_color & FOREGROUND_BLUE) ? BACKGROUND_BLUE : 0;
+	       bg |= (default_color & FOREGROUND_GREEN) ? BACKGROUND_GREEN : 0;
+	       bg |= (default_color & FOREGROUND_RED) ? BACKGROUND_RED : 0;
+	       bg |= (default_color & FOREGROUND_INTENSITY) ?
+					     BACKGROUND_INTENSITY : 0;
 	       break;
 	     case 8:    /* invisible */
-	       intensity = INTENSITY_INVISIBLE;
+	       fg = (default_color & BACKGROUND_BLUE) ? FOREGROUND_BLUE : 0;
+	       fg |= (default_color & BACKGROUND_GREEN) ? FOREGROUND_GREEN : 0;
+	       fg |= (default_color & BACKGROUND_RED) ? FOREGROUND_RED : 0;
+	       bg = default_color & (BACKGROUND_BLUE | BACKGROUND_GREEN |
+				     BACKGROUND_RED | BACKGROUND_INTENSITY);
+	       bold = (default_color & BACKGROUND_INTENSITY) ?
+						   FOREGROUND_INTENSITY : 0;
 	       break;
 	     case 9:    /* dim */
-	       intensity = INTENSITY_DIM;
-	       break;
-	     case 24:
-	       underline = FALSE;
-	       break;
-	     case 27:
-	       reverse = FALSE;
+	       fg = default_color & (FOREGROUND_BLUE | FOREGROUND_GREEN |
+				     FOREGROUND_RED);
+	       bg = default_color & (BACKGROUND_BLUE | BACKGROUND_GREEN |
+				     BACKGROUND_RED | BACKGROUND_INTENSITY);
+	       bold = (fg == 0) ? FOREGROUND_INTENSITY : 0;
 	       break;
 	     case 30:		/* BLACK foreground */
 	       fg = 0;
@@ -1126,9 +853,6 @@ fhandler_console::char_command (char c)
 	     case 37:		/* WHITE foreg */
 	       fg = FOREGROUND_BLUE | FOREGROUND_GREEN | FOREGROUND_RED;
 	       break;
-	     case 39:
-	       fg = default_color & FOREGROUND_ATTR_MASK;
-	       break;
 	     case 40:		/* BLACK background */
 	       bg = 0;
 	       break;
@@ -1153,81 +877,19 @@ fhandler_console::char_command (char c)
 	     case 47:    /* WHITE background */
 	       bg = BACKGROUND_BLUE | BACKGROUND_GREEN | BACKGROUND_RED;
 	       break;
-	     case 49:
-	       bg = default_color & BACKGROUND_ATTR_MASK;
+	     default:
+	       fg = default_color & (FOREGROUND_BLUE | FOREGROUND_GREEN |
+				     FOREGROUND_RED);
+	       bg = default_color & (BACKGROUND_BLUE | BACKGROUND_GREEN |
+				     BACKGROUND_RED | BACKGROUND_INTENSITY);
+	       bold = default_color & FOREGROUND_INTENSITY;
 	       break;
 	   }
-	 current_win32_attr = get_win32_attr ();
-	 SetConsoleTextAttribute (get_output_handle (), current_win32_attr);
+	 SetConsoleTextAttribute (get_output_handle (), fg | bg | bold);
       break;
     case 'h':
     case 'l':
-      if (!saw_question_mark)
-	{
-	  switch (args_[0])
-	    {
-	    case 4:    /* Insert mode */
-	      insert_mode = (c == 'h') ? TRUE : FALSE;
-	      syscall_printf ("insert mode %sabled", insert_mode ? "en" : "dis");
-	      break;
-	    }
-	  break;
-	}
-      switch (args_[0])
-	{
-	case 47:   /* Save/Restore screen */
-	  if (c == 'h') /* save */
-	    {
-	      CONSOLE_SCREEN_BUFFER_INFO now;
-	      COORD cob = { 0, 0 };
-
-	      if (!GetConsoleScreenBufferInfo (get_output_handle (), &now))
-		break;
-
-	      savebufsiz.X = now.srWindow.Right - now.srWindow.Left + 1;
-	      savebufsiz.Y = now.srWindow.Bottom - now.srWindow.Top + 1;
-
-	      if (savebuf)
-		cfree (savebuf);
-	      savebuf = (PCHAR_INFO) cmalloc (HEAP_1_BUF, sizeof (CHAR_INFO) *
-					     savebufsiz.X * savebufsiz.Y);
-
-	      ReadConsoleOutputA (get_output_handle (), savebuf,
-				  savebufsiz, cob, &now.srWindow);
-	    }
-	  else          /* restore */
-	    {
-	      CONSOLE_SCREEN_BUFFER_INFO now;
-	      COORD cob = { 0, 0 };
-
-	      if (!GetConsoleScreenBufferInfo (get_output_handle (), &now))
-		break;
-
-	      if (!savebuf)
-		break;
-
-	      WriteConsoleOutputA (get_output_handle (), savebuf,
-				   savebufsiz, cob, &now.srWindow);
-
-	      cfree (savebuf);
-	      savebuf = NULL;
-	      savebufsiz.X = savebufsiz.Y = 0;
-	    }
-	  break;
-
-	case 1000: /* Mouse support */
-	  use_mouse = (c == 'h') ? TRUE : FALSE;
-	  syscall_printf ("mouse support %sabled", use_mouse ? "en" : "dis");
-	  break;
-
-	case 2000: /* Raw keyboard mode */
-	  set_raw_win32_keyboard_mode ((c == 'h') ? TRUE : FALSE);
-	  break;
-
-	default: /* Ignore */
-	  syscall_printf ("unknown h/l command: %d", args_[0]);
-	  break;
-	}
+      /* Ignore */
       break;
     case 'J':
       switch (args_[0])
@@ -1295,14 +957,13 @@ fhandler_console::char_command (char c)
       break;
     case 's':   /* Save cursor position */
       cursor_get (&savex, &savey);
-      savey -= info.winTop;
       break;
     case 'u':   /* Restore cursor position */
-      cursor_set (TRUE, savex, savey);
+      cursor_set (FALSE, savex, savey);
       break;
     case 'I':	/* TAB */
       cursor_get (&x, &y);
-      cursor_set (FALSE, 8 * (x / 8 + 1), y);
+      cursor_set (FALSE, 8*(x/8+1), y);
       break;
     case 'L':				/* AL - insert blank lines */
       args_[0] = args_[0] ? args_[0] : 1;
@@ -1326,7 +987,7 @@ fhandler_console::char_command (char c)
       break;
     case 'S':				/* SF - Scroll forward */
       args_[0] = args_[0] ? args_[0] : 1;
-      scroll_screen (0, args_[0], -1, -1, 0, 0);
+      scroll_screen(0, args_[0], -1, -1, 0, 0);
       break;
     case 'T':				/* SR - Scroll down */
       fillin_info ();
@@ -1344,11 +1005,6 @@ fhandler_console::char_command (char c)
       cursor_set (FALSE, ((8 * (x / 8 + 1)) - 8), y);
       break;
     case 'b':				/* Repeat char #1 #2 times */
-      if (insert_mode)
-	{
-	  cursor_get (&x, &y);
-	  scroll_screen (x, y, -1, y, x + args_[1], y);
-	}
       while (args_[1]--)
 	WriteFile (get_output_handle (), &args_[0], 1, (DWORD *) &x, 0);
       break;
@@ -1397,42 +1053,24 @@ fhandler_console::write_normal (const unsigned char *src,
 	break;
       found++;
     }
-
   /* Print all the base ones out */
   if (found != src)
     {
-      DWORD len = found - src;
-      do
+      char buf[256];
+      int len = found - src;
+      do {
+	int l2 = min (256, len);
+	CharToOemBuff ((LPCSTR)src, buf, l2);
+	if (! WriteFile (get_output_handle (), buf, l2, &done, 0))
 	{
-	  DWORD buf_len;
-	  char buf[CONVERT_LIMIT];
-	  done = buf_len = min (sizeof (buf), len);
-	  if (!str_to_con (buf, (const char *) src, buf_len))
-	    {
-	      debug_printf ("conversion error, handle %p", get_output_handle ());
-	      __seterrno ();
-	      return 0;
-	    }
-
-	  if (insert_mode)
-	    {
-	      int x, y;
-	      cursor_get (&x, &y);
-	      scroll_screen (x, y, -1, y, x + buf_len, y);
-	    }
-
-	  if (!WriteFile (get_output_handle (), buf, buf_len, &done, 0))
-	    {
-	      debug_printf ("write failed, handle %p", get_output_handle ());
-	      __seterrno ();
-	      return 0;
-	    }
-	  len -= done;
-	  src += done;
+	  debug_printf ("write failed, handle %p", get_output_handle ());
+	  __seterrno ();
+	  return 0;
 	}
-      while (len > 0);
+	len -= done;
+	src += done;
+      } while (len > 0);
     }
-
   if (src < end)
     {
       int x, y;
@@ -1444,7 +1082,7 @@ fhandler_console::write_normal (const unsigned char *src,
 	case ESC:
 	  state_ = gotesc;
 	  break;
-	case DWN:		/* WriteFile ("\n") always adds CR... */
+	case DWN:		/* WriteFile("\n") always adds CR... */
 	  cursor_get (&x, &y);
 	  if (y >= srBottom)
 	    {
@@ -1489,6 +1127,8 @@ fhandler_console::write (const void *vsrc, size_t len)
   /* Run and check for ansi sequences */
   unsigned const char *src = (unsigned char *) vsrc;
   unsigned const char *end = src + len;
+  static NO_COPY unsigned rarg;
+  static NO_COPY char my_title_buf[TITLESIZE + 1];
 
   debug_printf ("%x, %d", vsrc, len);
 
@@ -1500,14 +1140,13 @@ fhandler_console::write (const void *vsrc, size_t len)
 	{
 	case normal:
 	  src = write_normal (src, end);
-	  if (!src) /* write_normal failed */
+	  if (src == 0) /* write_normal fail */
 	    return -1;
 	  break;
 	case gotesc:
 	  if (*src == '[')
 	    {
 	      state_ = gotsquare;
-	      saw_question_mark = FALSE;
 	      for (nargs_ = 0; nargs_ < MAXARGS; nargs_++)
 		args_[nargs_] = 0;
 	      nargs_ = 0;
@@ -1526,20 +1165,18 @@ fhandler_console::write (const void *vsrc, size_t len)
 	    }
 	  else if (*src == 'c')		/* Reset Linux terminal */
 	    {
-	      set_default_attr ();
 	      clear_screen (0, 0, -1, -1);
 	      cursor_set (TRUE, 0, 0);
 	      state_ = normal;
 	    }
 	  else if (*src == '8')		/* Restore cursor position */
 	    {
-	      cursor_set (TRUE, savex, savey);
+	      cursor_set (FALSE, savex, savey);
 	      state_ = normal;
 	    }
 	  else if (*src == '7')		/* Save cursor position */
 	    {
 	      cursor_get (&savex, &savey);
-	      savey -= info.winTop;
 	      state_ = normal;
 	    }
 	  else if (*src == 'R')
@@ -1573,7 +1210,7 @@ fhandler_console::write (const void *vsrc, size_t len)
 	  state_ = normal;
 	  break;
 	case gotrsquare:
-	  if (isdigit (*src))
+	  if (isdigit(*src))
 	    rarg = rarg * 10 + (*src - '0');
 	  else if (*src == ';' && (rarg == 2 || rarg == 0))
 	    state_ = gettitle;
@@ -1616,8 +1253,6 @@ fhandler_console::write (const void *vsrc, size_t len)
 	    }
 	  else if (*src != '@' && !isalpha (*src) && !isdigit (*src))
 	    {
-	      if (*src == '?')
-		saw_question_mark = TRUE;
 	      /* ignore any extra chars between [ and first arg or command */
 	      src++;
 	    }
@@ -1635,18 +1270,18 @@ fhandler_console::write (const void *vsrc, size_t len)
 static struct {
   int vk;
   const char *val[4];
-} keytable[] NO_COPY = {
+} keytable[] = {
 	       /* NORMAL */  /* SHIFT */    /* CTRL */       /* ALT */
-  {VK_LEFT,	{"\033[D",	"\033[D",	"\033[D",	"\033\033[D"}},
-  {VK_RIGHT,	{"\033[C",	"\033[C",	"\033[C",	"\033\033[C"}},
-  {VK_UP,	{"\033[A",	"\033[A",	"\033[A",	"\033\033[A"}},
-  {VK_DOWN,	{"\033[B",	"\033[B",	"\033[B",	"\033\033[B"}},
-  {VK_PRIOR,	{"\033[5~",	"\033[5~",	"\033[5~",	"\033\033[5~"}},
-  {VK_NEXT,	{"\033[6~",	"\033[6~",	"\033[6~",	"\033\033[6~"}},
-  {VK_HOME,	{"\033[1~",	"\033[1~",	"\033[1~",	"\033\033[1~"}},
-  {VK_END,	{"\033[4~",	"\033[4~",	"\033[4~",	"\033\033[4~"}},
-  {VK_INSERT,	{"\033[2~",	"\033[2~",	"\033[2~",	"\033\033[2~"}},
-  {VK_DELETE,	{"\033[3~",	"\033[3~",	"\033[3~",	"\033\033[3~"}},
+  {VK_LEFT,	{"\033[D",	NULL,		NULL,		NULL}},
+  {VK_RIGHT,	{"\033[C",	NULL,		NULL,		NULL}},
+  {VK_UP,	{"\033[A",	NULL,		NULL,		NULL}},
+  {VK_DOWN,	{"\033[B",	NULL,		NULL,		NULL}},
+  {VK_PRIOR,	{"\033[5~",	NULL,		NULL,		NULL}},
+  {VK_NEXT,	{"\033[6~",	NULL,		NULL,		NULL}},
+  {VK_HOME,	{"\033[1~",	NULL,		NULL,		NULL}},
+  {VK_END,	{"\033[4~",	NULL,		NULL,		NULL}},
+  {VK_INSERT,	{"\033[2~",	NULL,		NULL,		NULL}},
+  {VK_DELETE,	{"\033[3~",	NULL,		NULL,		NULL}},
   {VK_F1,	{"\033[[A",	"\033[23~",	NULL,		NULL}},
   {VK_F2,	{"\033[[B",	"\033[24~",	NULL,		NULL}},
   {VK_F3,	{"\033[[C",	"\033[25~",	NULL,		NULL}},
@@ -1711,7 +1346,7 @@ fhandler_console::init (HANDLE f, DWORD a, mode_t bin)
     mode = O_WRONLY;
   if (a == (GENERIC_READ | GENERIC_WRITE))
     mode = O_RDWR;
-  open ((path_conv *) NULL, mode);
+  open (0, mode);
   if (f != INVALID_HANDLE_VALUE)
     CloseHandle (f);	/* Reopened by open */
 
@@ -1740,7 +1375,7 @@ fhandler_console::fixup_after_fork (HANDLE)
   /* Windows does not allow duplication of console handles between processes
      so open the console explicitly. */
 
-  if (!open (NULL, O_NOCTTY | get_flags (), 0))
+  if (!open(get_name (), get_flags (), 0))
     system_printf ("error opening console after fork, %E");
 
   if (!get_close_on_exec ())
@@ -1755,8 +1390,8 @@ set_console_title (char *title)
 {
   int rc;
   char buf[257];
-  strncpy (buf, title, sizeof (buf) - 1);
-  buf[sizeof (buf) - 1] = '\0';
+  strncpy(buf, title, sizeof(buf) - 1);
+  buf[sizeof(buf) - 1] = '\0';
   if ((rc = WaitForSingleObject (title_mutex, 15000)) != WAIT_OBJECT_0)
     sigproc_printf ("wait for title mutex failed rc %d, %E", rc);
   SetConsoleTitle (buf);
@@ -1764,13 +1399,15 @@ set_console_title (char *title)
   debug_printf ("title '%s'", buf);
 }
 
-void
-fhandler_console::fixup_after_exec (HANDLE)
+int
+fhandler_console::de_linearize (const char *buf, const char *unix_name,
+			        const char *win32_name)
 {
+  int res = fhandler_base::de_linearize (buf, unix_name, win32_name);
   HANDLE h = get_handle ();
   HANDLE oh = get_output_handle ();
 
-  if (!open (NULL, O_NOCTTY | get_flags (), 0))
+  if (!open(get_name (), get_flags (), 0))
     {
       int sawerr = 0;
       if (!get_io_handle ())
@@ -1790,5 +1427,5 @@ fhandler_console::fixup_after_exec (HANDLE)
 
   CloseHandle (h);
   CloseHandle (oh);
-  return;
+  return res;
 }

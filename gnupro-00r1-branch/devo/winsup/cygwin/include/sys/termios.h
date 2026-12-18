@@ -1,13 +1,3 @@
-/* sys/termios.h
-
-   Copyright 1997, 1998, 1999, 2000, 2001 Red Hat, Inc.
-
-This file is part of Cygwin.
-
-This software is a copyrighted work licensed under the terms of the
-Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
-details. */
-
 /* sys/termios.h */
 
 #ifndef	_SYS_TERMIOS_H
@@ -18,10 +8,10 @@ details. */
 #define TCIOFF		2
 #define TCION		3
 
-#define TCGETA	5
-#define TCSETA	6
-#define TCSETAW		7
-#define TCSETAF		8
+#define TCGETA   	5
+#define TCSETA   	6
+#define TCSETAW	 	7
+#define TCSETAF	 	8
 
 #define TCIFLUSH	0
 #define TCOFLUSH	1
@@ -177,23 +167,23 @@ details. */
 
 #define VDISCARD	1
 #define VEOL		2
-#define VEOL2		3
+#define VEOL2   	3
 #define VEOF		4
 #define VERASE		5
 #define VINTR		6
 #define VKILL		7
-#define VLNEXT		8
+#define VLNEXT 		8
 #define VMIN		9
 #define VQUIT		10
-#define VREPRINT	11
+#define VREPRINT 	11
 #define VSTART		12
 #define VSTOP		13
 #define VSUSP		14
-#define VSWTC		15
+#define VSWTC 		15
 #define VTIME		16
-#define VWERASE	17
+#define VWERASE 	17
 
-#define NCCS		18
+#define NCCS 		18
 
 typedef unsigned char cc_t;
 typedef unsigned int  tcflag_t;

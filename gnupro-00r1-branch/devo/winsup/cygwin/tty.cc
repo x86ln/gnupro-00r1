@@ -1,6 +1,6 @@
 /* tty.cc
 
-   Copyright 1997, 1998, 2000, 2001 Red Hat, Inc.
+   Copyright 1997, 1998, 2000 Cygnus Solutions.
 
 This file is part of Cygwin.
 
@@ -8,36 +8,25 @@ This software is a copyrighted work licensed under the terms of the
 Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
 details. */
 
-#include "winsup.h"
 #include <errno.h>
 #include <unistd.h>
 #include <utmp.h>
+#include "winsup.h"
 #include <wingdi.h>
 #include <winuser.h>
-#include <sys/cygwin.h>
-#include "cygerrno.h"
-#include "security.h"
-#include "fhandler.h"
-#include "path.h"
-#include "dtable.h"
-#include "cygheap.h"
-#include "sync.h"
-#include "sigproc.h"
-#include "pinfo.h"
-#include "shared_info.h"
 
 extern fhandler_tty_master *tty_master;
 
 extern "C"
 int
-grantpt (int fd)
+grantpt (void)
 {
   return 0;
 }
 
 extern "C"
 int
-unlockpt (int fd)
+unlockpt (void)
 {
   return 0;
 }
@@ -54,9 +43,6 @@ ttyslot (void)
 void __stdcall
 tty_init (void)
 {
-  if (!myself->ppid_handle && NOTSTATE (myself, PID_CYGPARENT))
-    cygheap->fdtab.get_debugger_info ();
-
   if (NOTSTATE (myself, PID_USETTY))
     return;
   if (myself->ctty == -1)
@@ -73,8 +59,8 @@ tty_init (void)
 void __stdcall
 create_tty_master (int ttynum)
 {
-  tty_master = (fhandler_tty_master *)
-    cygheap->fdtab.build_fhandler (-1, FH_TTYM, "/dev/ttym", ttynum);
+  tty_master = (fhandler_tty_master *) dtable.build_fhandler (-1, FH_TTYM,
+							     "/dev/ttym", ttynum);
   if (tty_master->init (ttynum))
     api_fatal ("Can't create master tty");
   else
@@ -141,9 +127,8 @@ tty_list::terminate (void)
 	}
 
       termios_printf ("tty %d master about to finish", ttynum);
-      ForceCloseHandle1 (t->to_slave, to_pty);
-      ForceCloseHandle1 (t->from_slave, from_pty);
-      CloseHandle (tty_master->inuse);
+      CloseHandle (t->to_slave);
+      CloseHandle (t->from_slave);
       WaitForSingleObject (tty_master->hThread, INFINITE);
       t->init ();
 
@@ -299,7 +284,7 @@ tty::alive (const char *fmt)
   char buf[sizeof (TTY_MASTER_ALIVE) + 16];
 
   __small_sprintf (buf, fmt, ntty);
-  if ((ev = OpenEvent (EVENT_ALL_ACCESS, FALSE, buf)))
+  if ((ev = OpenEvent (EVENT_ALL_ACCESS, TRUE, buf)))
     CloseHandle (ev);
   return ev != NULL;
 }
@@ -321,7 +306,7 @@ tty::create_inuse (const char *fmt)
 void
 tty::init (void)
 {
-  output_stopped = 0;
+  OutputStopped = 0;
   setsid (0);
   pgid = 0;
   hwnd = NULL;
@@ -331,13 +316,13 @@ tty::init (void)
 }
 
 HANDLE
-tty::get_event (const char *fmt, BOOL manual_reset)
+tty::get_event (const char *fmt, BOOL inherit)
 {
   HANDLE hev;
   char buf[40];
 
   __small_sprintf (buf, fmt, ntty);
-  if (!(hev = CreateEvent (&sec_all, manual_reset, FALSE, buf)))
+  if (!(hev = CreateEvent (inherit ? &sec_all : &sec_all_nih, FALSE, FALSE, buf)))
     {
       termios_printf ("couldn't create %s", buf);
       set_errno (ENOENT);	/* FIXME this can't be the right errno */
@@ -361,20 +346,14 @@ tty::make_pipes (fhandler_pty_master *ptym)
       return FALSE;
     }
 
-  ProtectHandle1 (to_slave, to_pty);
   if (CreatePipe (&from_slave, &to_master, &sec_all, 0) == FALSE)
     {
       termios_printf ("can't create output pipe");
       set_errno (ENOENT);
       return FALSE;
     }
-  ProtectHandle1 (from_slave, from_pty);
   termios_printf ("tty%d from_slave %p, to_slave %p", ntty, from_slave,
 		  to_slave);
-
-  DWORD pipe_mode = PIPE_NOWAIT;
-  if (!SetNamedPipeHandleState (to_slave, &pipe_mode, NULL, NULL))
-    termios_printf ("can't set to_slave to non-blocking mode");
   ptym->set_io_handle (from_slave);
   ptym->set_output_handle (to_slave);
   return TRUE;
@@ -396,12 +375,15 @@ tty::common_init (fhandler_pty_master *ptym)
 
   /* Allow the others to open us (for handle duplication) */
 
-  if (wincap.has_security () &&
+  if ((os_being_run == winNT) &&
       (SetKernelObjectSecurity (hMainProc, DACL_SECURITY_INFORMATION,
 			       get_null_sd ()) == FALSE))
     small_printf ("Can't set process security, %E");
 
   /* Create synchronisation events */
+
+  if (!(ptym->restart_output_event = get_event (RESTART_OUTPUT_EVENT, TRUE)))
+    return FALSE;
 
   if (ptym->get_device () != FH_TTYM)
     {
@@ -410,16 +392,13 @@ tty::common_init (fhandler_pty_master *ptym)
     }
   else
     {
-      if (!(ptym->output_done_event = get_event (OUTPUT_DONE_EVENT)))
+      if (!(ptym->output_done_event = get_event (OUTPUT_DONE_EVENT, FALSE)))
 	return FALSE;
-      if (!(ptym->ioctl_done_event = get_event (IOCTL_DONE_EVENT)))
+      if (!(ptym->ioctl_done_event = get_event (IOCTL_DONE_EVENT, FALSE)))
 	return FALSE;
-      if (!(ptym->ioctl_request_event = get_event (IOCTL_REQUEST_EVENT)))
+      if (!(ptym->ioctl_request_event = get_event (IOCTL_REQUEST_EVENT, FALSE)))
 	return FALSE;
     }
-
-  if (!(ptym->input_available_event = get_event (INPUT_AVAILABLE_EVENT, TRUE)))
-    return FALSE;
 
   char buf[40];
   __small_sprintf (buf, OUTPUT_MUTEX, ntty);
@@ -430,19 +409,10 @@ tty::common_init (fhandler_pty_master *ptym)
       return FALSE;
     }
 
-  __small_sprintf (buf, INPUT_MUTEX, ntty);
-  if (!(ptym->input_mutex = CreateMutex (&sec_all, FALSE, buf)))
-    {
-      termios_printf ("can't create %s", buf);
-      set_errno (ENOENT);
-      return FALSE;
-    }
-
   ProtectHandle1 (ptym->output_mutex, output_mutex);
-  ProtectHandle1 (ptym->input_mutex, input_mutex);
   winsize.ws_col = 80;
   winsize.ws_row = 25;
 
-  termios_printf ("tty%d opened", ntty);
+  termios_printf("tty%d opened", ntty);
   return TRUE;
 }

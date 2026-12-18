@@ -16,12 +16,12 @@
  *
  *  This code is distributed in the hope that it will be useful but
  *  WITHOUT ANY WARRANTY. ALL WARRANTIES, EXPRESS OR IMPLIED ARE HEREBY
- *  DISCLAIMED. This includes but is not limited to warranties of
+ *  DISCLAMED. This includes but is not limited to warranties of
  *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
  *
- * $Revision: 1.6.6.1 $
- * $Author: release $
- * $Date: 2003/02/04 03:02:13 $
+ * $Revision: 1.6 $
+ * $Author: cgf $
+ * $Date: 2000/06/22 19:09:50 $
  *
  */
 
@@ -46,8 +46,6 @@
 #define	LC_MONETARY	3
 #define	LC_NUMERIC	4
 #define	LC_TIME		5
-#define	LC_MIN		LC_ALL
-#define	LC_MAX		LC_TIME
 
 #ifndef RC_INVOKED
 
@@ -82,13 +80,6 @@ extern "C" {
 
 char*		setlocale (int, const char*);
 struct lconv*	localeconv (void);
-
-#ifndef _WLOCALE_DEFINED  /* also declared in wchar.h */
-# define __need_wchar_t
-# include <stddef.h>
-  wchar_t* 	_wsetlocale(int, const wchar_t*);
-# define _WLOCALE_DEFINED
-#endif /* ndef _WLOCALE_DEFINED */
 
 #ifdef	__cplusplus
 }

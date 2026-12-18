@@ -1,6 +1,6 @@
 /* assert.cc: Handle the assert macro for WIN32.
 
-   Copyright 1997, 1998, 2000, 2001 Red Hat, Inc.
+   Copyright 1997, 1998, 2000 Cygnus Solutions.
 
 This file is part of Cygwin.
 
@@ -9,7 +9,6 @@ Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
 details. */
 
 #include "winsup.h"
-#include "security.h"
 #include <wingdi.h>
 #include <winuser.h>
 
@@ -43,10 +42,10 @@ __assert (const char *file, int line, const char *failedexpr)
     {
       CloseHandle (h);
       small_printf ("assertion \"%s\" failed: file \"%s\", line %d\n",
-		    failedexpr, file, line);
+                   failedexpr, file, line);
     }
 
-  abort ();	// FIXME: Someday this should work.
+  abort ();
 
   /* NOTREACHED */
 }

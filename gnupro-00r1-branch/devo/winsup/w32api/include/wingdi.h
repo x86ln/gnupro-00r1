@@ -9,8 +9,6 @@ extern "C" {
 #define BI_RLE8 1
 #define BI_RLE4 2
 #define BI_BITFIELDS 3
-#define BI_JPEG 4
-#define BI_PNG 5
 #define LF_FACESIZE	32
 #define LF_FULLFACESIZE	64
 #define CA_NEGATIVE	1
@@ -241,8 +239,6 @@ extern "C" {
 #define PFD_NEED_SYSTEM_PALETTE	0x00000100
 #define PFD_SWAP_EXCHANGE	0x00000200
 #define PFD_SWAP_COPY	0x00000400
-#define PFD_GENERIC_ACCELERATED	0x00001000
-#define PFD_DEPTH_DONTCARE	0x20000000
 #define PFD_DOUBLEBUFFER_DONTCARE	0x40000000
 #define PFD_STEREO_DONTCARE	0x80000000
 #define SP_ERROR	(-1)
@@ -315,7 +311,6 @@ extern "C" {
 #define SYMBOL_CHARSET	2
 #define SHIFTJIS_CHARSET	128
 #define HANGEUL_CHARSET	129
-#define HANGUL_CHARSET  129
 #define GB2312_CHARSET	134
 #define CHINESEBIG5_CHARSET	136
 #define GREEK_CHARSET	161
@@ -738,15 +733,13 @@ extern "C" {
 #define GCP_USEKERNING 8
 #define FLI_GLYPHS 0x40000
 #define FLI_MASK 0x103b
-#define GGO_METRICS 0
 #define GGO_BITMAP 1
 #define GGO_NATIVE 2
-#define GGO_BEZIER 3
+#define GGO_METRICS 0
 #define GGO_GRAY2_BITMAP 4
 #define GGO_GRAY4_BITMAP 5
 #define GGO_GRAY8_BITMAP 6
 #define GGO_GLYPH_INDEX 128
-#define GGO_UNHINTED 256
 #define GM_COMPATIBLE 1
 #define GM_ADVANCED 2
 #define MM_ANISOTROPIC 8
@@ -1153,9 +1146,6 @@ extern "C" {
 #define WGL_SWAP_UNDERLAY13 0x10000000
 #define WGL_SWAP_UNDERLAY14 0x20000000
 #define WGL_SWAP_UNDERLAY15 0x40000000
-#define AC_SRC_OVER 0
-#define LAYOUT_RTL 1
-#define LAYOUT_BITMAPORIENTATIONPRESERVED 8
 
 #ifndef RC_INVOKED
 typedef struct _ABC {
@@ -1359,20 +1349,13 @@ typedef struct tagDIBSECTION {
 	HANDLE dshSection;
 	DWORD dsOffset;
 } DIBSECTION;
-typedef struct _DOCINFOA {
+typedef struct {
 	int cbSize;
 	LPCTSTR lpszDocName;
 	LPCTSTR lpszOutput;
 	LPCTSTR lpszDatatype;
 	DWORD fwType;
-} DOCINFOA,*LPDOCINFOA;
-typedef struct _DOCINFOW {
-	int cbSize;
-	LPCWSTR lpszDocName;
-	LPCWSTR lpszOutput;
-	LPCWSTR lpszDatatype;
-	DWORD fwType;
-} DOCINFOW,*LPDOCINFOW;
+} DOCINFO,*LPDOCINFO;
 typedef struct tagEMR {
 	DWORD iType;
 	DWORD nSize;
@@ -2017,8 +2000,6 @@ typedef struct _RGNDATA {
 	RGNDATAHEADER rdh;
 	char Buffer[1];
 } RGNDATA,*LPRGNDATA;
-/* for GetRandomRgn */
-#define SYSRGN  4
 typedef struct tagGCP_RESULTSA {
 	DWORD lStructSize;
 	LPSTR lpOutString;
@@ -2336,12 +2317,6 @@ typedef struct tagLAYERPLANEDESCRIPTOR {
 	BYTE bReserved;
 	COLORREF crTransparent;
 } LAYERPLANEDESCRIPTOR,*PLAYERPLANEDESCRIPTOR,*LPLAYERPLANEDESCRIPTOR;
-typedef struct _BLENDFUNCTION {
-    BYTE BlendOp;
-    BYTE BlendFlags;
-    BYTE SourceConstantAlpha;
-    BYTE AlphaFormat; 
-} BLENDFUNCTION,*PBLENDFUNCTION,*LPBLENDFUNCTION; 
 typedef BOOL (CALLBACK *ABORTPROC)(HDC,int);
 typedef int (CALLBACK *MFENUMPROC)(HDC,HANDLETABLE*,METARECORD*,int,LPARAM);
 typedef int (CALLBACK *ENHMFENUMPROC)(HDC,HANDLETABLE*,ENHMETARECORD*,int,LPARAM);
@@ -2549,7 +2524,6 @@ COLORREF WINAPI GetPixel(HDC,int,int);
 int WINAPI GetPixelFormat(HDC);
 int WINAPI GetPolyFillMode(HDC);
 BOOL WINAPI GetRasterizerCaps(LPRASTERIZER_STATUS,UINT);
-int WINAPI GetRandomRgn (HDC,HRGN,INT);
 DWORD WINAPI GetRegionData(HRGN,DWORD,LPRGNDATA);
 int WINAPI GetRgnBox(HRGN,LPRECT);
 int WINAPI GetROP2(HDC);
@@ -2672,8 +2646,8 @@ BOOL WINAPI SetWindowExtEx(HDC,int,int,LPSIZE);
 BOOL WINAPI SetWindowOrgEx(HDC,int,int,LPPOINT);
 HENHMETAFILE WINAPI SetWinMetaFileBits(UINT,const BYTE*,HDC,const METAFILEPICT*);
 BOOL WINAPI SetWorldTransform(HDC,const XFORM *);
-int WINAPI StartDocA(HDC,const DOCINFOA*);
-int WINAPI StartDocW(HDC,const DOCINFOW*);
+int WINAPI StartDocA(HDC,const DOCINFO*);
+int WINAPI StartDocW(HDC,const DOCINFO*);
 int WINAPI StartPage(HDC);
 BOOL WINAPI StretchBlt(HDC,int,int,int,int,HDC,int,int,int,int,DWORD);
 int WINAPI StretchDIBits(HDC,int,int,int,int,int,int,int,int,const VOID *,const BITMAPINFO *,UINT,DWORD);
@@ -2709,7 +2683,6 @@ BOOL WINAPI wglUseFontOutlinesW(HDC,DWORD,DWORD,DWORD,FLOAT,FLOAT,int,LPGLYPHMET
 
 #ifdef UNICODE
 typedef WCHAR BCHAR;
-typedef DOCINFOW DOCINFO, *LPDOCINFO;
 typedef LOGFONTW LOGFONT,*PLOGFONT,*LPLOGFONT;
 typedef TEXTMETRICW TEXTMETRIC,*PTEXTMETRIC,*LPTEXTMETRIC;
 #define ICMENUMPROC ICMENUMPROCW
@@ -2771,7 +2744,6 @@ typedef ENUMLOGFONTEXW ENUMLOGFONTEX,*LPENUMLOGFONTEX;
 #define wglUseFontOutlines wglUseFontOutlinesW
 #else
 typedef BYTE BCHAR;
-typedef DOCINFOA DOCINFO, *LPDOCINFO;
 typedef LOGFONTA LOGFONT,*PLOGFONT,*LPLOGFONT;
 typedef TEXTMETRICA TEXTMETRIC,*PTEXTMETRIC,*LPTEXTMETRIC;
 #define ICMENUMPROC ICMENUMPROCA

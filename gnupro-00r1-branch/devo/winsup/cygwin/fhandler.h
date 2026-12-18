@@ -1,6 +1,6 @@
 /* fhandler.h
 
-   Copyright 1996, 1997, 1998, 1999, 2000, 2001, 2002 Red Hat, Inc.
+   Copyright 1996, 1997, 1998, 1999, 2000 Cygnus Solutions.
 
 This file is part of Cygwin.
 
@@ -13,34 +13,61 @@ details. */
 
 #include <sys/ioctl.h>
 
+/* Classes
+
+  Code is located in fhandler.cc unless another file name is given.
+
+  fhandler_base		  normal I/O
+
+     fhandler_disk_file
+     fhandler_serial      Adds vmin and vtime.
+     fhandler_dev_null    Not really I/O
+     fhandler_dev_zero    Faked
+
+     fhandler_dev_raw     (fhandler_raw.cc)
+     fhandler_dev_floppy  (fhandler_floppy.cc)
+     fhandler_dev_tape    (fhandler_tape.cc)
+
+     fhandler_pipe
+     fhandler_socket      (net.cc)
+
+     fhandler_tty_slave   (tty.cc)
+     fhandler_pty_master  (tty.cc)
+     fhandler_tty_master  (tty.cc)
+
+     fhandler_console     Out with ansi control. (console.cc)
+
+     fhandler_windows	  Windows messages I/O (fhandler_windows.cc)
+
+     fhandler_dev_random  /dev/[u]random implementation (fhandler_random.cc)
+
+     fhandler_proc	  Interesting possibility, not implemented yet
+*/
+
 enum
 {
-  FH_RBINARY	= 0x00001000,	/* binary read mode */
-  FH_WBINARY	= 0x00002000,	/* binary write mode */
-  FH_CLOEXEC	= 0x00004000,	/* close-on-exec */
-  FH_RBINSET	= 0x00008000,	/* binary read mode has been explicitly set */
-  FH_WBINSET	= 0x00010000,	/* binary write mode has been explicitly set */
-  FH_APPEND	= 0x00020000,	/* always append */
-  FH_ASYNC	= 0x00040000,	/* async I/O */
-  FH_SIGCLOSE	= 0x00080000,	/* signal handler should close fd on interrupt */
+  FH_RBINARY = 0x00001000,	/* binary read mode */
+  FH_WBINARY = 0x00002000,	/* binary write mode */
+  FH_CLOEXEC = 0x00004000,	/* close-on-exec */
+  FH_RBINSET = 0x00008000,	/* binary read mode has been explicitly set */
+  FH_WBINSET = 0x00010000,	/* binary write mode has been explicitly set */
+  FH_APPEND  = 0x00020000,	/* always append */
+  FH_ASYNC   = 0x00040000,	/* async I/O */
+  FH_HADEOF  = 0x00080000,	/* EOF seen */
 
-  FH_SYMLINK	= 0x00100000,	/* is a symlink */
-  FH_EXECABL	= 0x00200000,	/* file looked like it would run:
+  FH_SYMLINK = 0x00100000,	/* is a symlink */
+  FH_EXECABL = 0x00200000,	/* file looked like it would run:
 				 * ends in .exe or .bat or begins with #! */
-  FH_W95LSBUG	= 0x00400000,	/* set when lseek is called as a flag that
+  FH_W95LSBUG= 0x00400000,	/* set when lseek is called as a flag that
 				 * _write should check if we've moved beyond
 				 * EOF, zero filling if so. */
-  FH_NOHANDLE	= 0x00800000,	/* No handle associated with fhandler. */
-  FH_NOEINTR	= 0x01000000,	/* Set if I/O should be uninterruptible. */
-  FH_FFIXUP	= 0x02000000,	/* Set if need to fixup after fork. */
-  FH_LOCAL	= 0x04000000,	/* File is unix domain socket */
-  FH_SHUTRD	= 0x08000000,	/* Socket saw a SHUT_RD */
-  FH_SHUTWR	= 0x10000000,	/* Socket saw a SHUT_WR */
-  FH_ISREMOTE	= 0x10000000,	/* File is on a remote drive */
-  FH_DCEXEC	= 0x20000000,	/* Don't care if this is executable */
-  FH_HASACLS	= 0x40000000,	/* True if fs of file has ACLS */
-  FH_QUERYOPEN	= 0x80000000,	/* open file without requesting either read
-				   or write access */
+  FH_NOFRNAME= 0x00800000,	/* Set if shouldn't free unix_path_name_ and
+				   windows_path_name_ on destruction. */
+  FH_NOEINTR = 0x01000000,	/* Set if I/O should be uninterruptible. */
+  FH_FFIXUP  = 0x02000000,	/* Set if need to fixup after fork. */
+  FH_LOCAL   = 0x04000000,	/* File is unix domain socket */
+  FH_FIFO    = 0x08000000,	/* File is FIFO */
+  FH_HASACLS = 0x40000000,	/* True if fs of file has ACLS */
 
   /* Device flags */
 
@@ -57,6 +84,7 @@ enum
   FH_PIPEW   = 0x0000000a,	/* write end of a pipe */
   FH_SOCKET  = 0x0000000b,	/* is a socket */
   FH_WINDOWS = 0x0000000c,	/* is a window */
+
   FH_SLOW    = 0x00000010,	/* "slow" device if below this */
 
   /* Fast devices */
@@ -66,12 +94,8 @@ enum
   FH_NULL    = 0x00000013,	/* is the null device */
   FH_ZERO    = 0x00000014,	/* is the zero device */
   FH_RANDOM  = 0x00000015,	/* is a random device */
-  FH_MEM     = 0x00000016,	/* is a mem device */
-  FH_CLIPBOARD = 0x00000017,	/* is a clipboard device */
-  FH_OSS_DSP = 0x00000018,	/* is a dsp audio device */
-  FH_CYGDRIVE= 0x00000019,	/* /cygdrive/x */
 
-  FH_NDEV    = 0x0000001a,	/* Maximum number of devices */
+  FH_NDEV    = 0x00000016,	/* Maximum number of devices */
   FH_DEVMASK = 0x00000fff,	/* devices live here */
   FH_BAD     = 0xffffffff
 };
@@ -84,19 +108,6 @@ enum
 
 #define FHSTATOFF	0
 
-/* fcntl flags used only internaly. */
-#define O_NOSYMLINK 0x080000
-#define O_DIROPEN   0x100000
-
-/* newlib used to define O_NDELAY differently from O_NONBLOCK.  Now it
-   properly defines both to be the same.  Unfortunately, we have to
-   behave properly the old version, too, to accommodate older executables. */
-#define OLD_O_NDELAY	(CYGWIN_VERSION_CHECK_FOR_OLD_O_NONBLOCK ? 4 : 0)
-
-/* Care for the old O_NDELAY flag. If one of the flags is set,
-   both flags are set. */
-#define O_NONBLOCK_MASK (O_NONBLOCK | OLD_O_NDELAY)
-
 extern const char *windows_device_names[];
 extern struct __cygwin_perfile *perfile_table;
 #define __fmode (*(user_data->fmode_ptr))
@@ -104,154 +115,110 @@ extern struct __cygwin_perfile *perfile_table;
 class select_record;
 class path_conv;
 class fhandler_disk_file;
-typedef struct __DIR DIR;
-struct dirent;
-
-enum bg_check_types
-{
-  bg_error = -1,
-  bg_eof = 0,
-  bg_ok = 1,
-  bg_signalled = 2
-};
-
-enum executable_states
-{
-  is_executable,
-  not_executable,
-  dont_care_if_executable,
-  dont_know_if_executable
-};
 
 class fhandler_base
 {
- protected:
+private:
   DWORD status;
- private:
-  int access;
+public:
+  int cb;
+private:
+  int access_;
   HANDLE io_handle;
 
-  unsigned long namehash;	/* hashed filename, used as inode num */
+  int rpos_; /* Used in text reading */
+  int rsize_;
 
- protected:
+  unsigned long namehash_;	/* hashed filename, used as inode num */
+
   /* Full unix path name of this file */
   /* File open flags from open () and fcntl () calls */
-  int openflags;
+  int openflags_;
 
+protected:
   char *rabuf;		/* used for crlf conversion in text files */
   size_t ralen;
   size_t raixget;
   size_t raixput;
   size_t rabuflen;
 
-  char *unix_path_name;
-  char *win32_path_name;
-  DWORD open_status;
+  char *unix_path_name_;
+  char *win32_path_name_;
 
- public:
+public:
   void set_name (const char * unix_path, const char * win32_path = NULL,
 		 int unit = 0);
 
-  void reset_unix_path_name (const char *);
-  virtual fhandler_base& operator =(fhandler_base &x);
-  fhandler_base (DWORD dev, int unit = 0);
+  virtual fhandler_base& operator =(fhandler_base &x)
+  {
+    memcpy (this, &x, sizeof *this);
+    unix_path_name_ = x.unix_path_name_ ? strdup (x.unix_path_name_) : NULL;
+    win32_path_name_ = x.win32_path_name_ ? strdup (x.win32_path_name_) : NULL;
+    return *this;
+  };
+  fhandler_base (DWORD dev, const char *name = 0, int unit = 0);
   virtual ~fhandler_base ();
 
   /* Non-virtual simple accessor functions. */
-  void set_io_handle (HANDLE x) { io_handle = x; }
+  void set_io_handle (HANDLE);
 
+  void set_cb (size_t size) { cb = size; }
   DWORD get_device () { return status & FH_DEVMASK; }
   virtual int get_unit () { return 0; }
   virtual BOOL is_slow () { return get_device () < FH_SLOW; }
 
-  int get_access () { return access; }
-  void set_access (int x) { access = x; }
+  int get_access () { return access_; }
+  void set_access (int x) { access_ = x; }
 
-  bool get_async () { return FHISSETF (ASYNC); }
+  int get_async () { return FHISSETF (ASYNC); }
   void set_async (int x) { FHCONDSETF (x, ASYNC); }
 
-  int get_flags () { return openflags; }
-  void set_flags (int x) { openflags = x; }
+  int get_flags () { return openflags_; }
+  void set_flags (int x) { openflags_ = x; }
 
-  bool is_nonblocking ();
-  void set_nonblocking (int yes);
+  int get_w_binary () { return FHISSETF (WBINARY); }
+  int get_r_binary () { return FHISSETF (RBINARY); }
 
-  bool get_w_binary () { return FHISSETF (WBINARY); }
-  bool get_r_binary () { return FHISSETF (RBINARY); }
-
-  bool get_w_binset () { return FHISSETF (WBINSET); }
-  bool get_r_binset () { return FHISSETF (RBINSET); }
+  int get_w_binset () { return FHISSETF (WBINSET); }
+  int get_r_binset () { return FHISSETF (RBINSET); }
 
   void set_w_binary (int b) { FHCONDSETF (b, WBINARY); FHSETF (WBINSET); }
   void set_r_binary (int b) { FHCONDSETF (b, RBINARY); FHSETF (RBINSET); }
-  void clear_w_binary () {FHCLEARF (WBINARY); FHCLEARF (WBINSET); }
-  void clear_r_binary () {FHCLEARF (RBINARY); FHCLEARF (RBINSET); }
-
-  bool get_nohandle () { return FHISSETF (NOHANDLE); }
-  void set_nohandle (int x) { FHCONDSETF (x, NOHANDLE); }
-
-  void set_open_status () {open_status = status;}
-  DWORD get_open_status () {return open_status;}
-  void reset_to_open_binmode ()
-  {
-    status = status & ~(FH_WBINARY | FH_WBINSET | FH_RBINARY | FH_RBINSET);
-    status = status | ((FH_WBINARY | FH_WBINSET | FH_RBINARY | FH_RBINSET)
-		       & open_status);
-  }
 
   int get_default_fmode (int flags);
 
-  bool get_r_no_interrupt () { return FHISSETF (NOEINTR); }
+  int get_r_no_interrupt () { return FHISSETF (NOEINTR); }
   void set_r_no_interrupt (int b) { FHCONDSETF (b, NOEINTR); }
 
-  bool get_close_on_exec () { return FHISSETF (CLOEXEC); }
+  int get_close_on_exec () { return FHISSETF (CLOEXEC); }
   int set_close_on_exec_flag (int b) { return FHCONDSETF (b, CLOEXEC); }
 
-  LPSECURITY_ATTRIBUTES get_inheritance (bool all = 0)
-  {
-    if (all)
-      return get_close_on_exec () ? &sec_all_nih : &sec_all;
-    else
-      return get_close_on_exec () ? &sec_none_nih : &sec_none;
-  }
-
   void set_check_win95_lseek_bug (int b = 1) { FHCONDSETF (b, W95LSBUG); }
-  bool get_check_win95_lseek_bug () { return FHISSETF (W95LSBUG); }
+  int get_check_win95_lseek_bug () { return FHISSETF (W95LSBUG); }
 
-  bool get_need_fork_fixup () { return FHISSETF (FFIXUP); }
+  int get_need_fork_fixup () { return FHISSETF (FFIXUP); }
   void set_need_fork_fixup () { FHSETF (FFIXUP); }
 
   virtual void set_close_on_exec (int val);
+  virtual void fixup_after_fork (HANDLE parent);
 
-  virtual void fixup_before_fork_exec (DWORD) {}
-  virtual void fixup_after_fork (HANDLE);
-  virtual void fixup_after_exec (HANDLE) {}
-
-  bool get_symlink_p () { return FHISSETF (SYMLINK); }
+  int get_symlink_p () { return FHISSETF (SYMLINK); }
   void set_symlink_p (int val) { FHCONDSETF (val, SYMLINK); }
   void set_symlink_p () { FHSETF (SYMLINK); }
 
-  bool get_socket_p () { return FHISSETF (LOCAL); }
+  int get_socket_p () { return FHISSETF (LOCAL); }
   void set_socket_p (int val) { FHCONDSETF (val, LOCAL); }
   void set_socket_p () { FHSETF (LOCAL); }
 
-  bool get_execable_p () { return FHISSETF (EXECABL); }
-  void set_execable_p (executable_states val)
-  {
-    FHCONDSETF (val == is_executable, EXECABL);
-    FHCONDSETF (val == dont_care_if_executable, DCEXEC);
-  }
+  int get_execable_p () { return FHISSETF (EXECABL); }
+  void set_execable_p (int val) { FHCONDSETF (val, EXECABL); }
   void set_execable_p () { FHSETF (EXECABL); }
-  bool dont_care_if_execable () { return FHISSETF (DCEXEC); }
 
-  bool get_append_p () { return FHISSETF (APPEND); }
+  int get_append_p () { return FHISSETF (APPEND); }
   void set_append_p (int val) { FHCONDSETF (val, APPEND); }
   void set_append_p () { FHSETF (APPEND); }
 
-  bool get_query_open () { return FHISSETF (QUERYOPEN); }
-  void set_query_open (int val) { FHCONDSETF (val, QUERYOPEN); }
-
-  bool get_readahead_valid () { return raixget < ralen; }
+  int get_readahead_valid () { return raixget < ralen; }
   int puts_readahead (const char *s, size_t len = (size_t) -1);
   int put_readahead (char value);
 
@@ -264,29 +231,34 @@ class fhandler_base
 
   int get_readahead_into_buffer (char *buf, size_t buflen);
 
-  bool has_acls () { return FHISSETF (HASACLS); }
+  int has_acls () { return FHISSETF (HASACLS); }
   void set_has_acls (int val) { FHCONDSETF (val, HASACLS); }
 
-  bool isremote () { return FHISSETF (ISREMOTE); }
-  void set_isremote (int val) { FHCONDSETF (val, ISREMOTE); }
+  int no_free_names () { return FHISSETF (NOFRNAME); }
+  void set_no_free_names (int val) { FHCONDSETF (val, NOFRNAME); }
+  void set_no_free_names () { FHSETF (NOFRNAME); }
 
-  const char *get_name () { return unix_path_name; }
-  const char *get_win32_name () { return win32_path_name; }
-  unsigned long get_namehash () { return namehash; }
+  const char *get_name () { return unix_path_name_; }
+  const char *get_win32_name () { return win32_path_name_; }
+  unsigned long get_namehash () { return namehash_; }
 
   virtual void hclose (HANDLE h) {CloseHandle (h);}
-  virtual void set_inheritance (HANDLE &h, int not_inheriting);
+  virtual void set_inheritance (HANDLE &h, int not_inheriting, const char *name = NULL);
 
   /* fixup fd possibly non-inherited handles after fork */
   void fork_fixup (HANDLE parent, HANDLE &h, const char *name);
 
-  virtual int open (path_conv * real_path, int flags, mode_t mode = 0);
+  /* Potentially overridden virtual functions. */
+  virtual int open (const char *, int flags, mode_t mode = 0)
+  {
+    return open (flags, mode);
+  }
+  virtual int open (int flags, mode_t mode = 0);
   virtual int close ();
-  virtual int __stdcall fstat (struct stat *buf, path_conv *) __attribute__ ((regparm (3)));
+  virtual int fstat (struct stat *buf);
   virtual int ioctl (unsigned int cmd, void *);
-  virtual int fcntl (int cmd, void *);
   virtual char const * ttyname () { return get_name(); }
-  virtual int __stdcall read (void *ptr, size_t len) __attribute__ ((regparm (3)));
+  virtual int read (void *ptr, size_t len);
   virtual int write (const void *ptr, size_t len);
   virtual off_t lseek (off_t offset, int whence);
   virtual int lock (int, struct flock *);
@@ -294,11 +266,11 @@ class fhandler_base
   virtual int dup (fhandler_base *child);
 
   virtual HANDLE mmap (caddr_t *addr, size_t len, DWORD access,
-		       int flags, off_t off);
+                       int flags, off_t off);
   virtual int munmap (HANDLE h, caddr_t addr, size_t len);
   virtual int msync (HANDLE h, caddr_t addr, size_t len, int flags);
   virtual BOOL fixup_mmap_after_fork (HANDLE h, DWORD access, DWORD offset,
-				      DWORD size, void *address);
+                                      DWORD size, void *address);
 
   void *operator new (size_t, void *p) {return p;}
 
@@ -322,116 +294,71 @@ class fhandler_base
   virtual int raw_read (void *ptr, size_t ulen);
   virtual int raw_write (const void *ptr, size_t ulen);
 
+  /* Function to save state of a fhandler_base into memory. */
+  virtual int linearize (unsigned char *);
+  /* Function to de-linearize into a fd */
+  virtual int de_linearize (const char *, const char *, const char *);
+
   /* Virtual accessor functions to hide the fact
      that some fd's have two handles. */
-  virtual HANDLE& get_handle () { return io_handle; }
-  virtual HANDLE& get_io_handle () { return io_handle; }
-  virtual HANDLE& get_output_handle () { return io_handle; }
-  virtual bool hit_eof () {return FALSE;}
+  virtual HANDLE get_handle () const { return io_handle; }
+  virtual HANDLE get_io_handle () const { return io_handle; }
+  virtual HANDLE get_output_handle () const { return io_handle; }
+  virtual BOOL hit_eof () {return FALSE;}
   virtual select_record *select_read (select_record *s);
   virtual select_record *select_write (select_record *s);
   virtual select_record *select_except (select_record *s);
-  virtual int ready_for_read (int fd, DWORD howlong);
+  virtual int ready_for_read (int fd, DWORD howlong, int ignra);
   virtual const char * get_native_name ()
   {
     return windows_device_names[FHDEVN (status)];
   }
-  virtual bg_check_types bg_check (int) {return bg_ok;}
-  void clear_readahead ()
-  {
-    raixput = raixget = ralen = rabuflen = 0;
-    rabuf = NULL;
-  }
-  void operator delete (void *);
-  virtual HANDLE get_guard () const {return NULL;}
-  virtual void set_eof () {}
-  virtual DIR *opendir (path_conv& pc);
-  virtual dirent *readdir (DIR *);
-  virtual off_t telldir (DIR *);
-  virtual void seekdir (DIR *, off_t);
-  virtual void rewinddir (DIR *);
-  virtual int closedir (DIR *);
+  virtual int bg_check (int) {return 1;}
 };
 
 class fhandler_socket: public fhandler_base
 {
- private:
+private:
   int addr_family;
-  int connect_secret [4];
-  HANDLE secret_event;
-  struct _WSAPROTOCOL_INFOA *prot_info_ptr;
-  char *sun_path;
-
- public:
-  fhandler_socket ();
+public:
+  fhandler_socket (const char *name = 0);
+  fhandler_socket (unsigned int, const char *name = 0);
   ~fhandler_socket ();
-  int get_socket () { return (int) get_handle(); }
+  int get_socket () const { return (int) get_handle(); }
   fhandler_socket * is_socket () { return this; }
-
-  bool saw_shutdown_read () const {return FHISSETF (SHUTRD);}
-  bool saw_shutdown_write () const {return FHISSETF (SHUTWR);}
-
-  void set_shutdown_read () {FHSETF (SHUTRD);}
-  void set_shutdown_write () {FHSETF (SHUTWR);}
-
   int write (const void *ptr, size_t len);
-  int __stdcall read (void *ptr, size_t len) __attribute__ ((regparm (3)));
+  int read (void *ptr, size_t len);
   int ioctl (unsigned int cmd, void *);
-  int fcntl (int cmd, void *);
   off_t lseek (off_t, int) { return 0; }
   int close ();
   void hclose (HANDLE) {close ();}
-  int dup (fhandler_base *child);
-
-  void set_close_on_exec (int val);
-  virtual void fixup_before_fork_exec (DWORD);
-  void fixup_after_fork (HANDLE);
-  void fixup_after_exec (HANDLE);
 
   select_record *select_read (select_record *s);
   select_record *select_write (select_record *s);
   select_record *select_except (select_record *s);
+  int ready_for_read (int fd, DWORD howlong, int ignra);
   int get_addr_family () {return addr_family;}
   void set_addr_family (int af) {addr_family = af;}
-  void set_sun_path (const char *path);
-  char *get_sun_path () {return sun_path;}
-  void set_connect_secret ();
-  void get_connect_secret (char*);
-  HANDLE create_secret_event (int *secret = NULL);
-  int check_peer_secret_event (struct sockaddr_in *peer, int *secret = NULL);
-  void signal_secret_event ();
-  void close_secret_event ();
-  int __stdcall fstat (struct stat *buf, path_conv *) __attribute__ ((regparm (3)));
 };
 
 class fhandler_pipe: public fhandler_base
 {
-  HANDLE guard;
-  bool broken_pipe;
-  HANDLE writepipe_exists;
-  DWORD orig_pid;
-  unsigned id;
- public:
-  fhandler_pipe (DWORD devtype);
+public:
+  fhandler_pipe (const char *name = 0, DWORD devtype = FH_PIPE);
   off_t lseek (off_t offset, int whence);
+  /* This strange test is due to the fact that we can't rely on
+     Windows shells to "do the right thing" with pipes.  Apparently
+     the can keep one end of the pipe open when it shouldn't be. */
+  BOOL is_slow () {return os_being_run == winNT;}
   select_record *select_read (select_record *s);
   select_record *select_write (select_record *s);
   select_record *select_except (select_record *s);
-  void set_close_on_exec (int val);
-  int __stdcall read (void *ptr, size_t len) __attribute__ ((regparm (3)));
-  int close ();
-  void create_guard (SECURITY_ATTRIBUTES *sa) {guard = CreateMutex (sa, FALSE, NULL);}
-  int dup (fhandler_base *child);
-  void fixup_after_fork (HANDLE);
-  bool hit_eof ();
-  void set_eof () {broken_pipe = true;}
-  friend int make_pipe (int fildes[2], unsigned int psize, int mode);
-  HANDLE get_guard () const {return guard;}
+  int ready_for_read (int fd, DWORD howlong, int ignra);
 };
 
 class fhandler_dev_raw: public fhandler_base
 {
- protected:
+protected:
   char *devbuf;
   size_t devbufsiz;
   size_t devbufstart;
@@ -441,7 +368,7 @@ class fhandler_dev_raw: public fhandler_base
   int lastblk_to_read : 1;
   int is_writing      : 1;
   int has_written     : 1;
-  int varblkop	      : 1;
+  int varblkop        : 1;
   int unit;
 
   virtual void clear (void);
@@ -452,37 +379,37 @@ class fhandler_dev_raw: public fhandler_base
   /* returns not null, if `win_error' determines an end of file condition */
   virtual int is_eof(int win_error) = 0;
 
-  fhandler_dev_raw (DWORD dev, int unit);
+  fhandler_dev_raw (DWORD dev, const char *name, int unit);
 
- public:
+public:
   ~fhandler_dev_raw (void);
 
-  int get_unit () { return unit; }
+  /* Function to de-linearize into a fd */
+  int de_linearize (const char *, const char *, const char *);
 
-  int open (path_conv *, int flags, mode_t mode = 0);
+  int open (const char *path, int flags, mode_t mode = 0);
   int close (void);
 
   int raw_read (void *ptr, size_t ulen);
   int raw_write (const void *ptr, size_t ulen);
 
+  int fstat (struct stat *buf);
+
   int dup (fhandler_base *child);
 
   int ioctl (unsigned int cmd, void *buf);
-
-  void fixup_after_fork (HANDLE);
-  void fixup_after_exec (HANDLE);
 };
 
 class fhandler_dev_floppy: public fhandler_dev_raw
 {
- protected:
+protected:
   virtual int is_eom (int win_error);
   virtual int is_eof (int win_error);
 
- public:
-  fhandler_dev_floppy (int unit);
+public:
+  fhandler_dev_floppy (const char *name, int unit);
 
-  virtual int open (path_conv *, int flags, mode_t mode = 0);
+  virtual int open (const char *path, int flags, mode_t mode = 0);
   virtual int close (void);
 
   virtual off_t lseek (off_t offset, int whence);
@@ -492,31 +419,30 @@ class fhandler_dev_floppy: public fhandler_dev_raw
 
 class fhandler_dev_tape: public fhandler_dev_raw
 {
+  int norewind;
   int lasterr;
 
-  bool is_rewind_device () { return get_unit () < 128; }
-
- protected:
+protected:
   virtual void clear (void);
 
   virtual int is_eom (int win_error);
   virtual int is_eof (int win_error);
 
- public:
-  fhandler_dev_tape (int unit);
+public:
+  fhandler_dev_tape (const char *name, int unit);
 
-  int open (path_conv *, int flags, mode_t mode = 0);
-  int close (void);
+  virtual int open (const char *path, int flags, mode_t mode = 0);
+  virtual int close (void);
 
-  off_t lseek (off_t offset, int whence);
+  virtual off_t lseek (off_t offset, int whence);
 
-  int __stdcall fstat (struct stat *buf, path_conv *) __attribute__ ((regparm (3)));
+  virtual int fstat (struct stat *buf);
 
-  int dup (fhandler_base *child);
+  virtual int dup (fhandler_base *child);
 
-  int ioctl (unsigned int cmd, void *buf);
+  virtual int ioctl (unsigned int cmd, void *buf);
 
- private:
+private:
   int tape_write_marks (int marktype, DWORD len);
   int tape_get_pos (unsigned long *ret);
   int tape_set_pos (int mode, long count, BOOLEAN sfm_func = FALSE);
@@ -533,64 +459,41 @@ class fhandler_dev_tape: public fhandler_dev_raw
 
 class fhandler_disk_file: public fhandler_base
 {
- public:
-  fhandler_disk_file ();
-  fhandler_disk_file (DWORD devtype);
+private:
+  int check_execable_p (const char *path);
 
-  int open (path_conv * real_path, int flags, mode_t mode);
+public:
+  fhandler_disk_file (const char *name);
+
+  int open (const char *path, int flags, mode_t mode = 0);
+  int open (path_conv& real_path, int flags, mode_t mode);
   int close ();
   int lock (int, struct flock *);
   BOOL is_device () { return FALSE; }
-  int __stdcall fstat (struct stat *buf, path_conv *pc) __attribute__ ((regparm (3)));
-  int __stdcall fstat_helper (struct stat *buf) __attribute__ ((regparm (2)));
+  int fstat (struct stat *buf);
 
   HANDLE mmap (caddr_t *addr, size_t len, DWORD access, int flags, off_t off);
   int munmap (HANDLE h, caddr_t addr, size_t len);
   int msync (HANDLE h, caddr_t addr, size_t len, int flags);
   BOOL fixup_mmap_after_fork (HANDLE h, DWORD access, DWORD offset,
-			      DWORD size, void *address);
-  DIR *opendir (path_conv& pc);
-  struct dirent *readdir (DIR *);
-  off_t telldir (DIR *);
-  void seekdir (DIR *, off_t);
-  void rewinddir (DIR *);
-  int closedir (DIR *);
-};
-
-class fhandler_cygdrive: public fhandler_disk_file
-{
-  int unit;
-  int ndrives;
-  const char *pdrive;
-  void set_drives ();
- public:
-  bool iscygdrive_root () const { return !unit; }
-  fhandler_cygdrive (int unit);
-  DIR *opendir (path_conv& pc);
-  struct dirent *readdir (DIR *);
-  off_t telldir (DIR *);
-  void seekdir (DIR *, off_t);
-  void rewinddir (DIR *);
-  int closedir (DIR *);
-  int __stdcall fstat (struct stat *buf, path_conv *pc) __attribute__ ((regparm (3)));
+                              DWORD size, void *address);
 };
 
 class fhandler_serial: public fhandler_base
 {
- private:
+private:
   unsigned int vmin_;			/* from termios */
   unsigned int vtime_;			/* from termios */
   pid_t pgrp_;
 
- public:
+public:
   int overlapped_armed;
   OVERLAPPED io_status;
-  DWORD ev;
 
   /* Constructor */
-  fhandler_serial (int unit);
+  fhandler_serial (const char *name, DWORD devtype = FH_SERIAL, int unit = 0);
 
-  int open (path_conv *, int flags, mode_t mode);
+  int open (const char *path, int flags, mode_t mode);
   int close ();
   void init (HANDLE h, DWORD a, mode_t flags);
   void overlapped_setup ();
@@ -607,7 +510,7 @@ class fhandler_serial: public fhandler_base
   void dump ();
   int is_tty () { return 1; }
   void fixup_after_fork (HANDLE parent);
-  void fixup_after_exec (HANDLE);
+  int de_linearize (const char *, const char *, const char *);
 
   /* We maintain a pgrp so that tcsetpgrp and tcgetpgrp work, but we
      don't use it for permissions checking.  fhandler_tty_slave does
@@ -617,52 +520,42 @@ class fhandler_serial: public fhandler_base
   select_record *select_read (select_record *s);
   select_record *select_write (select_record *s);
   select_record *select_except (select_record *s);
+  int ready_for_read (int fd, DWORD howlong, int ignra);
 };
 
-#define acquire_output_mutex(ms) \
-  __acquire_output_mutex (__PRETTY_FUNCTION__, __LINE__, ms);
-
-#define release_output_mutex() \
-  __release_output_mutex (__PRETTY_FUNCTION__, __LINE__);
-
-class tty;
-class tty_min;
 class fhandler_termios: public fhandler_base
 {
- protected:
+protected:
   HANDLE output_handle;
   virtual void doecho (const void *, DWORD) {};
   virtual int accept_input () {return 1;};
- public:
+public:
   tty_min *tc;
-  fhandler_termios (DWORD dev, int unit = 0) :
-  fhandler_base (dev, unit)
+  fhandler_termios (DWORD dev, const char *name = 0, int unit = 0) :
+  fhandler_base (dev, name, unit)
   {
-    set_need_fork_fixup ();
+    // nothing to do
   }
-  HANDLE& get_output_handle () { return output_handle; }
+  HANDLE restart_output_event;
+  HANDLE get_output_handle () const { return output_handle; }
   int line_edit (const char *rptr, int nread, int always_accept = 0);
   void set_output_handle (HANDLE h) { output_handle = h; }
   void tcinit (tty_min *this_tc, int force = FALSE);
   virtual int is_tty () { return 1; }
   int tcgetpgrp ();
   int tcsetpgrp (int pid);
-  bg_check_types bg_check (int sig);
-  virtual DWORD __acquire_output_mutex (const char *fn, int ln, DWORD ms) {return 1;}
-  virtual void __release_output_mutex (const char *fn, int ln) {}
-  void fixup_after_fork (HANDLE);
-  void fixup_after_exec (HANDLE parent) { fixup_after_fork (parent); }
-  void echo_erase (int force = 0);
+  void set_ctty (int ttynum, int flags);
+  int bg_check (int sig);
 };
 
-enum ansi_intensity
+/* This is a input and output console handle */
+class fhandler_console: public fhandler_termios
 {
-  INTENSITY_INVISIBLE,
-  INTENSITY_DIM,
-  INTENSITY_NORMAL,
-  INTENSITY_BOLD
-};
+private:
 
+/* Output state */
+
+  // enum {normal, gotesc, gotsquare, gotarg1, gotcommand} state;
 #define normal 1
 #define gotesc 2
 #define gotsquare 3
@@ -672,63 +565,13 @@ enum ansi_intensity
 #define gettitle 7
 #define eattitle 8
 #define MAXARGS 10
-
-/* This is a input and output console handle */
-class fhandler_console: public fhandler_termios
-{
- private:
-
-  WORD default_color, underline_color, dim_color;
-
-  /* Used to determine if an input keystroke should be modified with META. */
-  int meta_mask;
-
-/* Output state */
   int state_;
   int args_[MAXARGS];
   int nargs_;
-  unsigned rarg;
-  bool saw_question_mark;
 
-  char my_title_buf [TITLESIZE + 1];
-
-  WORD current_win32_attr;
-  ansi_intensity intensity;
-  bool underline, blink, reverse;
-  WORD fg, bg;
-
-  /* saved cursor coordinates */
-  int savex, savey;
-
-  /* saved screen */
-  COORD savebufsiz;
-  PCHAR_INFO savebuf;
-
-  struct
-    {
-      short Top, Bottom;
-    } scroll_region;
-  struct
-    {
-      SHORT winTop;
-      SHORT winBottom;
-      COORD dwWinSize;
-      COORD dwBufferSize;
-      COORD dwCursorPosition;
-      WORD wAttributes;
-    } info;
-
-  COORD dwLastCursorPosition;
-  DWORD dwLastButtonState;
-  int nModifiers;
-
-  bool insert_mode;
-  bool use_mouse;
-  bool raw_win32_keyboard_mode;
+  DWORD default_color;
 
 /* Output calls */
-  void set_default_attr ();
-  WORD get_win32_attr ();
 
   BOOL fillin_info ();
   void clear_screen (int, int, int, int);
@@ -738,7 +581,6 @@ class fhandler_console: public fhandler_termios
   void cursor_rel (int, int);
   const unsigned char * write_normal (unsigned const char*, unsigned const char *);
   void char_command (char);
-  BOOL set_raw_win32_keyboard_mode (BOOL);
   int output_tcsetattr (int a, const struct termios *t);
 
 /* Input calls */
@@ -746,46 +588,51 @@ class fhandler_console: public fhandler_termios
   int input_tcsetattr (int a, const struct termios *t);
   void set_cursor_maybe ();
 
- public:
+public:
 
-  fhandler_console ();
+  fhandler_console (const char *name);
 
   fhandler_console* is_console () { return this; }
 
-  int open (path_conv *, int flags, mode_t mode = 0);
+  int open (const char *path, int flags, mode_t mode = 0);
 
   int write (const void *ptr, size_t len);
   void doecho (const void *str, DWORD len) { (void) write (str, len); }
-  int __stdcall read (void *ptr, size_t len) __attribute__ ((regparm (3)));
+  int read (void *ptr, size_t len);
   int close ();
 
   int tcflush (int);
   int tcsetattr (int a, const struct termios *t);
   int tcgetattr (struct termios *t);
 
+  int tcsetpgrp (const pid_t pid) { tc->pgid = pid; return 0; }
+
   /* Special dup as we must dup two handles */
   int dup (fhandler_base *child);
 
   int ioctl (unsigned int cmd, void *);
   void init (HANDLE, DWORD, mode_t);
-  bool mouse_aware () {return use_mouse;}
 
   select_record *select_read (select_record *s);
   select_record *select_write (select_record *s);
   select_record *select_except (select_record *s);
-  void fixup_after_exec (HANDLE);
+  int ready_for_read (int fd, DWORD howlong, int ignra);
+  int de_linearize (const char *, const char *, const char *);
   void set_close_on_exec (int val);
   void fixup_after_fork (HANDLE parent);
-  void set_input_state ();
+  void set_input_state ()
+  {
+    if (TTYISSETF (RSTCONS))
+      input_tcsetattr (0, &tc->ti);
+  }
 };
 
 class fhandler_tty_common: public fhandler_termios
 {
- public:
-  fhandler_tty_common (DWORD dev, int unit = 0)
-    : fhandler_termios (dev, unit), output_done_event (NULL),
-    ioctl_request_event (NULL), ioctl_done_event (NULL), output_mutex (NULL),
-    input_mutex (NULL), input_available_event (NULL), inuse (NULL), ttynum (unit)
+public:
+  fhandler_tty_common (DWORD dev, const char *name = 0, int unit = 0) :
+    fhandler_termios (dev, name, unit),
+    ttynum (unit)
   {
     // nothing to do
   }
@@ -795,14 +642,14 @@ class fhandler_tty_common: public fhandler_termios
 				// Ioctl() request in tty::cmd/arg.
   HANDLE ioctl_done_event;	// Raised by master on ioctl() completion.
 				// Ioctl() status in tty::ioctl_retval.
-  HANDLE output_mutex, input_mutex;
-  HANDLE input_available_event;
+  HANDLE output_mutex;
   HANDLE inuse;			// used to indicate that a tty is in use
-  int ttynum;			// Master tty num.
+
 
   DWORD __acquire_output_mutex (const char *fn, int ln, DWORD ms);
   void __release_output_mutex (const char *fn, int ln);
 
+  int ttynum;			// Master tty num.
   virtual int dup (fhandler_base *child);
 
   tty *get_ttyp () { return (tty *)tc; }
@@ -814,18 +661,19 @@ class fhandler_tty_common: public fhandler_termios
   select_record *select_read (select_record *s);
   select_record *select_write (select_record *s);
   select_record *select_except (select_record *s);
+  int ready_for_read (int fd, DWORD howlong, int ignra);
 };
 
 class fhandler_tty_slave: public fhandler_tty_common
 {
- public:
+public:
   /* Constructor */
-  fhandler_tty_slave ();
-  fhandler_tty_slave (int);
+  fhandler_tty_slave (const char *name);
+  fhandler_tty_slave (int, const char *name);
 
-  int open (path_conv *, int flags, mode_t mode = 0);
+  int open (const char *path, int flags, mode_t mode = 0);
   int write (const void *ptr, size_t len);
-  int __stdcall read (void *ptr, size_t len) __attribute__ ((regparm (3)));
+  int read (void *ptr, size_t len);
   void init (HANDLE, DWORD, mode_t);
 
   int tcsetattr (int a, const struct termios *t);
@@ -834,25 +682,23 @@ class fhandler_tty_slave: public fhandler_tty_common
   int ioctl (unsigned int cmd, void *);
 
   off_t lseek (off_t, int) { return 0; }
-  select_record *select_read (select_record *s);
-  int ready_for_read (int fd, DWORD howlong);
 };
 
 class fhandler_pty_master: public fhandler_tty_common
 {
   int pktmode;			// non-zero if pty in a packet mode.
- public:
+public:
   int need_nl;			// Next read should start with \n
 
   /* Constructor */
-  fhandler_pty_master (DWORD devtype = FH_PTYM, int unit = -1);
+  fhandler_pty_master (const char *name, DWORD devtype = FH_PTYM, int unit = -1);
 
   int process_slave_output (char *buf, size_t len, int pktmode_on);
   void doecho (const void *str, DWORD len);
   int accept_input ();
-  int open (path_conv *, int flags, mode_t mode = 0);
+  int open (const char *path, int flags, mode_t mode = 0);
   int write (const void *ptr, size_t len);
-  int __stdcall read (void *ptr, size_t len) __attribute__ ((regparm (3)));
+  int read (void *ptr, size_t len);
   int close ();
 
   int tcsetattr (int a, const struct termios *t);
@@ -864,27 +710,28 @@ class fhandler_pty_master: public fhandler_tty_common
   char *ptsname ();
 
   void set_close_on_exec (int val);
-  bool hit_eof ();
+  void fixup_after_fork (HANDLE parent);
+  BOOL hit_eof ();
 };
 
 class fhandler_tty_master: public fhandler_pty_master
 {
- public:
+public:
   /* Constructor */
+  fhandler_tty_master (const char *name, int unit);
   fhandler_console *console;	// device handler to perform real i/o.
   HANDLE hThread;		// process_output thread handle.
 
-  fhandler_tty_master (int unit);
   int init (int);
   int init_console ();
   void fixup_after_fork (HANDLE parent);
-  void fixup_after_exec (HANDLE);
+  int de_linearize (const char *, const char *, const char *);
 };
 
 class fhandler_dev_null: public fhandler_base
 {
- public:
-  fhandler_dev_null ();
+public:
+  fhandler_dev_null (const char *name);
 
   void dump ();
   select_record *select_read (select_record *s);
@@ -894,11 +741,11 @@ class fhandler_dev_null: public fhandler_base
 
 class fhandler_dev_zero: public fhandler_base
 {
- public:
-  fhandler_dev_zero ();
-  int open (path_conv *, int flags, mode_t mode = 0);
+public:
+  fhandler_dev_zero (const char *name);
+  int open (const char *path, int flags, mode_t mode = 0);
   int write (const void *ptr, size_t len);
-  int __stdcall read (void *ptr, size_t len) __attribute__ ((regparm (3)));
+  int read (void *ptr, size_t len);
   off_t lseek (off_t offset, int whence);
   int close (void);
 
@@ -907,7 +754,7 @@ class fhandler_dev_zero: public fhandler_base
 
 class fhandler_dev_random: public fhandler_base
 {
- protected:
+protected:
   int unit;
   HCRYPTPROV crypt_prov;
   long pseudo;
@@ -916,80 +763,30 @@ class fhandler_dev_random: public fhandler_base
   int pseudo_write (const void *ptr, size_t len);
   int pseudo_read (void *ptr, size_t len);
 
- public:
-  fhandler_dev_random (int unit);
+public:
+  fhandler_dev_random (const char *name, int unit);
   int get_unit () { return unit; }
-  int open (path_conv *, int flags, mode_t mode = 0);
+  int open (const char *path, int flags, mode_t mode = 0);
   int write (const void *ptr, size_t len);
-  int __stdcall read (void *ptr, size_t len) __attribute__ ((regparm (3)));
+  int read (void *ptr, size_t len);
   off_t lseek (off_t offset, int whence);
   int close (void);
   int dup (fhandler_base *child);
 
   void dump ();
-};
-
-class fhandler_dev_mem: public fhandler_base
-{
- protected:
-  int unit;
-  DWORD mem_size;
-  DWORD pos;
-
- public:
-  fhandler_dev_mem (int unit);
-  ~fhandler_dev_mem (void);
-
-  int open (path_conv *, int flags, mode_t mode = 0);
-  int write (const void *ptr, size_t ulen);
-  int __stdcall read (void *ptr, size_t len) __attribute__ ((regparm (3)));
-  off_t lseek (off_t offset, int whence);
-  int close (void);
-  int __stdcall fstat (struct stat *buf, path_conv *) __attribute__ ((regparm (3)));
-  int dup (fhandler_base *child);
-
-  HANDLE mmap (caddr_t *addr, size_t len, DWORD access, int flags, off_t off);
-  int munmap (HANDLE h, caddr_t addr, size_t len);
-  int msync (HANDLE h, caddr_t addr, size_t len, int flags);
-  BOOL fixup_mmap_after_fork (HANDLE h, DWORD access, DWORD offset,
-			      DWORD size, void *address);
-
-  void dump ();
-} ;
-
-class fhandler_dev_clipboard: public fhandler_base
-{
- public:
-  fhandler_dev_clipboard ();
-  int is_windows (void) { return 1; }
-  int open (path_conv *, int flags, mode_t mode = 0);
-  int write (const void *ptr, size_t len);
-  int __stdcall read (void *ptr, size_t len) __attribute__ ((regparm (3)));
-  off_t lseek (off_t offset, int whence);
-  int close (void);
-
-  int dup (fhandler_base *child);
-
-  void dump ();
-
- private:
-  off_t pos;
-  void *membuffer;
-  size_t msize;
-  bool eof;
 };
 
 class fhandler_windows: public fhandler_base
 {
- private:
+private:
   HWND hWnd_;	// the window whose messages are to be retrieved by read() call
   int method_;  // write method (Post or Send)
- public:
-  fhandler_windows ();
+public:
+  fhandler_windows (const char *name = 0);
   int is_windows (void) { return 1; }
-  int open (path_conv *, int flags, mode_t mode = 0);
+  int open (const char *path, int flags, mode_t mode = 0);
   int write (const void *ptr, size_t len);
-  int __stdcall read (void *ptr, size_t len) __attribute__ ((regparm (3)));
+  int read (void *ptr, size_t len);
   int ioctl (unsigned int cmd, void *);
   off_t lseek (off_t, int) { return 0; }
   int close (void) { return 0; }
@@ -999,67 +796,33 @@ class fhandler_windows: public fhandler_base
   select_record *select_read (select_record *s);
   select_record *select_write (select_record *s);
   select_record *select_except (select_record *s);
+  int ready_for_read (int fd, DWORD howlong, int ignra);
 };
 
-class fhandler_dev_dsp : public fhandler_base
-{
- private:
-  int audioformat_;
-  int audiofreq_;
-  int audiobits_;
-  int audiochannels_;
-  bool setupwav(const char *pData, int nBytes);
- public:
-  fhandler_dev_dsp ();
-  ~fhandler_dev_dsp();
-
-  int open (path_conv *, int flags, mode_t mode = 0);
-  int write (const void *ptr, size_t len);
-  int __stdcall read (void *ptr, size_t len) __attribute__ ((regparm (3)));
-  int ioctl (unsigned int cmd, void *);
-  off_t lseek (off_t, int);
-  int close (void);
-  int dup (fhandler_base * child);
-  void dump (void);
-  void fixup_after_exec (HANDLE);
-};
-
+#if 0
+/* You can't do this */
 typedef union
 {
-  char base[sizeof(fhandler_base)];
-  char console[sizeof(fhandler_console)];
-  char dev_clipboard[sizeof(fhandler_dev_clipboard)];
-  char dev_dsp[sizeof(fhandler_dev_dsp)];
-  char dev_floppy[sizeof(fhandler_dev_floppy)];
-  char dev_mem[sizeof(fhandler_dev_mem)];
-  char dev_null[sizeof(fhandler_dev_null)];
-  char dev_random[sizeof(fhandler_dev_random)];
-  char dev_raw[sizeof(fhandler_dev_raw)];
-  char dev_tape[sizeof(fhandler_dev_tape)];
-  char dev_zero[sizeof(fhandler_dev_zero)];
-  char disk_file[sizeof(fhandler_disk_file)];
-  char pipe[sizeof(fhandler_pipe)];
-  char pty_master[sizeof(fhandler_pty_master)];
-  char serial[sizeof(fhandler_serial)];
-  char socket[sizeof(fhandler_socket)];
-  char termios[sizeof(fhandler_termios)];
-  char tty_common[sizeof(fhandler_tty_common)];
-  char tty_master[sizeof(fhandler_tty_master)];
-  char tty_slave[sizeof(fhandler_tty_slave)];
-  char windows[sizeof(fhandler_windows)];
+  fhandler_normal normal;
+  fhandler_dev_null dev_null;
+  fhandler bare;
+  fhandler_serial tty;
 } fhandler_union;
-
+#else
+#define fhandler_union fhandler_console
+#endif
 struct select_record
 {
   int fd;
   HANDLE h;
   fhandler_base *fh;
-  bool saw_error;
-  bool windows_handle;
-  bool read_ready, write_ready, except_ready;
-  bool read_selected, write_selected, except_selected;
+  BOOL saw_error;
+  BOOL windows_handle;
+  BOOL read_ready, write_ready, except_ready;
+  BOOL read_selected, write_selected, except_selected;
   int (*startup) (select_record *me, class select_stuff *stuff);
-  int (*peek) (select_record *, bool);
+  int (*poll) (select_record *me, fd_set *readfds, fd_set *writefds,
+	       fd_set *exceptfds);
   int (*verify) (select_record *me, fd_set *readfds, fd_set *writefds,
 		 fd_set *exceptfds);
   void (*cleanup) (select_record *me, class select_stuff *stuff);
@@ -1069,19 +832,19 @@ struct select_record
 		 fh (in_fh), saw_error (0), windows_handle (0),
 		 read_ready (0), write_ready (0), except_ready (0),
 		 read_selected (0), write_selected (0), except_selected (0),
-		 startup (NULL), peek (NULL), verify (NULL), cleanup (NULL),
+		 startup (NULL), poll (NULL), verify (NULL), cleanup (NULL),
 		 next (NULL) {}
 };
 
 class select_stuff
 {
- public:
+public:
   ~select_stuff ();
   select_stuff (): always_ready (0), windows_used (0), start (0)
   {
     memset (device_specific, 0, sizeof (device_specific));
   }
-  bool always_ready, windows_used;
+  BOOL always_ready, windows_used;
   select_record start;
   void *device_specific[FH_NDEV];
 
@@ -1089,9 +852,9 @@ class select_stuff
 		     fd_set *exceptfds);
   int poll (fd_set *readfds, fd_set *writefds, fd_set *exceptfds);
   int wait (fd_set *readfds, fd_set *writefds, fd_set *exceptfds, DWORD ms);
-  void cleanup ();
 };
 
-int __stdcall set_console_state_for_spawn ();
+uid_t __stdcall get_file_owner (int, const char *);
+gid_t __stdcall get_file_group (int, const char *);
 
 #endif /* _FHANDLER_H_ */

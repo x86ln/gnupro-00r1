@@ -1,6 +1,6 @@
 /* fhandler_raw.cc.  See fhandler.h for a description of the fhandler classes.
 
-   Copyright 1999, 2000, 2001 Red Hat, Inc.
+   Copyright 1999, 2000 Cygnus Solutions.
 
    This file is part of Cygwin.
 
@@ -8,30 +8,21 @@
    Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
    details. */
 
-#include "winsup.h"
 #include <sys/termios.h>
 #include <fcntl.h>
 #include <errno.h>
 #include <unistd.h>
+#include "winsup.h"
 
 #include <cygwin/rdevio.h>
 #include <sys/mtio.h>
-#include <ntdef.h>
-#include "cygerrno.h"
-#include "perprocess.h"
-#include "security.h"
-#include "fhandler.h"
-#include "path.h"
-#include "dtable.h"
-#include "cygheap.h"
-#include "ntdll.h"
 
 /* static wrapper functions to hide the effect of media changes and
    bus resets which occurs after a new media is inserted. This is
    also related to the used tape device.  */
 
 static BOOL write_file (HANDLE fh, const void *buf, DWORD to_write,
-			DWORD *written, int *err)
+                        DWORD *written, int *err)
 {
   BOOL ret;
 
@@ -39,20 +30,20 @@ static BOOL write_file (HANDLE fh, const void *buf, DWORD to_write,
   if (!(ret = WriteFile (fh, buf, to_write, written, 0)))
     {
       if ((*err = GetLastError ()) == ERROR_MEDIA_CHANGED
-	  || *err == ERROR_BUS_RESET)
-	{
-	  *err = 0;
-	  if (!(ret = WriteFile (fh, buf, to_write, written, 0)))
-	    *err = GetLastError ();
-	}
+          || *err == ERROR_BUS_RESET)
+        {
+          *err = 0;
+          if (!(ret = WriteFile (fh, buf, to_write, written, 0)))
+            *err = GetLastError ();
+        }
     }
   syscall_printf ("%d (err %d) = WriteFile (%d, %d, write %d, written %d, 0)",
-		  ret, *err, fh, buf, to_write, *written);
+                  ret, *err, fh, buf, to_write, *written);
   return ret;
 }
 
 static BOOL read_file (HANDLE fh, void *buf, DWORD to_read,
-		       DWORD *read, int *err)
+                       DWORD *read, int *err)
 {
   BOOL ret;
 
@@ -60,15 +51,15 @@ static BOOL read_file (HANDLE fh, void *buf, DWORD to_read,
   if (!(ret = ReadFile(fh, buf, to_read, read, 0)))
     {
       if ((*err = GetLastError ()) == ERROR_MEDIA_CHANGED
-	  || *err == ERROR_BUS_RESET)
-	{
-	  *err = 0;
-	  if (!(ret = ReadFile (fh, buf, to_read, read, 0)))
-	    *err = GetLastError ();
-	}
+          || *err == ERROR_BUS_RESET)
+        {
+          *err = 0;
+          if (!(ret = ReadFile (fh, buf, to_read, read, 0)))
+            *err = GetLastError ();
+        }
     }
   syscall_printf ("%d (err %d) = ReadFile (%d, %d, to_read %d, read %d, 0)",
-		  ret, *err, fh, buf, to_read, *read);
+                  ret, *err, fh, buf, to_read, *read);
   return ret;
 }
 
@@ -86,6 +77,7 @@ fhandler_dev_raw::clear (void)
   eof_detected = 0;
   lastblk_to_read = 0;
   varblkop = 0;
+  unit = 0;
 }
 
 int
@@ -101,13 +93,13 @@ fhandler_dev_raw::writebuf (void)
 
       memset (devbuf + devbufend, 0, devbufsiz - devbufend);
       if (get_device () != FH_TAPE)
-	to_write = ((devbufend - 1) / 512 + 1) * 512;
+        to_write = ((devbufend - 1) / 512 + 1) * 512;
       else if (varblkop)
-	to_write = devbufend;
+        to_write = devbufend;
       else
-	to_write = devbufsiz;
+        to_write = devbufsiz;
       if (!write_file (get_handle (), devbuf, to_write, &written, &ret)
-	  && is_eom (ret))
+          && is_eom (ret))
 	eom_detected = 1;
       if (written)
 	has_written = 1;
@@ -117,80 +109,76 @@ fhandler_dev_raw::writebuf (void)
   return ret;
 }
 
-fhandler_dev_raw::fhandler_dev_raw (DWORD devtype, int nunit)
-  : fhandler_base (devtype), unit (nunit)
+fhandler_dev_raw::fhandler_dev_raw (DWORD devtype, const char *name, int unit) : fhandler_base (devtype, name)
 {
   clear ();
-  set_need_fork_fixup ();
+  this->unit = unit;
 }
 
 fhandler_dev_raw::~fhandler_dev_raw (void)
 {
-  if (devbufsiz > 1L)
-    delete [] devbuf;
+  delete[]devbuf;
   clear ();
 }
 
 int
-fhandler_dev_raw::open (path_conv *real_path, int flags, mode_t)
+fhandler_dev_raw::de_linearize (const char *buf, const char *unix_name,
+			        const char *win32_name)
 {
-  if (!wincap.has_raw_devices ())
-    {
-      set_errno (ENOENT);
-      debug_printf("%s is accessible under NT/W2K only",real_path->get_win32());
-      return 0;
-    }
-
-  /* Check for illegal flags. */
-  if (flags & (O_APPEND | O_EXCL))
-    {
-      set_errno (EINVAL);
-      return 0;
-    }
-
-  /* Always open a raw device existing and binary. */
-  flags &= ~(O_CREAT | O_TRUNC);
-  flags |= O_BINARY;
-
-  DWORD access = GENERIC_READ | SYNCHRONIZE;
-  if (get_device () == FH_TAPE
-      || (flags & (O_RDONLY | O_WRONLY | O_RDWR)) == O_WRONLY
-      || (flags & (O_RDONLY | O_WRONLY | O_RDWR)) == O_RDWR)
-    access |= GENERIC_WRITE;
-
-  extern void str2buf2uni (UNICODE_STRING &, WCHAR *, const char *);
-  UNICODE_STRING dev;
-  WCHAR devname[MAX_PATH + 1];
-  str2buf2uni (dev, devname, real_path->get_win32 ());
-  OBJECT_ATTRIBUTES attr;
-  InitializeObjectAttributes (&attr, &dev, OBJ_CASE_INSENSITIVE, NULL, NULL);
-
-  HANDLE h;
-  IO_STATUS_BLOCK io;
-  NTSTATUS status = NtOpenFile (&h, access, &attr, &io, wincap.shared (),
-				FILE_SYNCHRONOUS_IO_NONALERT);
-  if (!NT_SUCCESS (status))
-    {
-      set_errno (RtlNtStatusToDosError (status));
-      debug_printf ("NtOpenFile: NTSTATUS: %d, Win32: %E", status);
-      return 0;
-    }
-
-  set_io_handle (h);
-  set_flags (flags);
-  set_r_binary (O_BINARY);
-  set_w_binary (O_BINARY);
-
+  int ret = fhandler_base::de_linearize (buf, unix_name, win32_name);
   if (devbufsiz > 1L)
-    devbuf = new char [devbufsiz];
+    {
+      devbuf = new char[devbufsiz];
+      devbufstart = devbufend = 0;
+    }
+  return ret;
+}
 
-  return 1;
+int
+fhandler_dev_raw::open (const char *path, int flags, mode_t)
+{
+  path_conv real_path (path, PC_SYM_IGNORE);
+  int ret;
+
+  set_name (path, real_path.get_win32 ());
+
+  /* Always open a raw device existing */
+  ret = fhandler_base::open (path, flags & ~(O_CREAT | O_TRUNC));
+  if (ret)
+    {
+      if (devbufsiz > 1L)
+	devbuf = new char[devbufsiz];
+    }
+  else
+    devbufsiz = 0;
+  return ret;
 }
 
 int
 fhandler_dev_raw::close (void)
 {
   return fhandler_base::close ();
+}
+
+int
+fhandler_dev_raw::fstat (struct stat *buf)
+{
+  if (!buf)
+    {
+      set_errno (EINVAL);
+      return -1;
+    }
+
+  memset (buf, 0, sizeof *buf);
+  buf->st_mode = S_IFCHR |
+                 S_IRUSR | S_IWUSR |
+                 S_IRGRP | S_IWGRP |
+                 S_IROTH | S_IWOTH;
+  buf->st_nlink = 1;
+  buf->st_blksize = devbuf ? devbufsiz : 1;
+  buf->st_dev = buf->st_rdev = get_device () << 8 | (unit & 0xff);
+
+  return 0;
 }
 
 int
@@ -250,9 +238,9 @@ fhandler_dev_raw::raw_read (void *ptr, size_t ulen)
 	    {
 	      if (!varblkop && len >= devbufsiz)
 		{
-		  if (get_device () == FH_TAPE)
+                  if (get_device () == FH_TAPE)
 		    bytes_to_read = (len / devbufsiz) * devbufsiz;
-		  else
+                  else
 		    bytes_to_read = (len / 512) * 512;
 		  tgt = (char *) ptr;
 		  debug_printf ("read %d bytes direct from file",bytes_to_read);
@@ -261,9 +249,9 @@ fhandler_dev_raw::raw_read (void *ptr, size_t ulen)
 		{
 		  bytes_to_read = devbufsiz;
 		  tgt = devbuf;
-		  if (varblkop)
+                  if (varblkop)
 		    debug_printf ("read variable bytes from file into buffer");
-		  else
+                  else
 		    debug_printf ("read %d bytes from file into buffer",
 				  bytes_to_read);
 		}
@@ -271,7 +259,7 @@ fhandler_dev_raw::raw_read (void *ptr, size_t ulen)
 		{
 		  if (!is_eof (ret) && !is_eom (ret))
 		    {
-		      debug_printf ("return -1, set errno to EACCES");
+                      debug_printf ("return -1, set errno to EACCES");
 		      set_errno (EACCES);
 		      return -1;
 		    }
@@ -285,7 +273,7 @@ fhandler_dev_raw::raw_read (void *ptr, size_t ulen)
 		    {
 		      if (!bytes_read && is_eom (ret))
 			{
-			  debug_printf ("return -1, set errno to ENOSPC");
+                          debug_printf ("return -1, set errno to ENOSPC");
 			  set_errno (ENOSPC);
 			  return -1;
 			}
@@ -313,7 +301,7 @@ fhandler_dev_raw::raw_read (void *ptr, size_t ulen)
     {
       if (!is_eof (ret) && !is_eom (ret))
 	{
-	  debug_printf ("return -1, set errno to EACCES");
+          debug_printf ("return -1, set errno to EACCES");
 	  set_errno (EACCES);
 	  return -1;
 	}
@@ -326,7 +314,7 @@ fhandler_dev_raw::raw_read (void *ptr, size_t ulen)
 	}
       else if (is_eom (ret))
 	{
-	  debug_printf ("return -1, set errno to ENOSPC");
+          debug_printf ("return -1, set errno to ENOSPC");
 	  set_errno (ENOSPC);
 	  return -1;
 	}
@@ -353,10 +341,7 @@ fhandler_dev_raw::raw_write (const void *ptr, size_t len)
     }
 
   if (!is_writing)
-    {
-      devbufend = devbufstart;
-      devbufstart = 0;
-    }
+    devbufstart = devbufend = 0;
   is_writing = 1;
 
   if (devbuf)
@@ -364,7 +349,7 @@ fhandler_dev_raw::raw_write (const void *ptr, size_t len)
       while (len > 0)
 	{
 	  if (!varblkop &&
-	      (len < devbufsiz || devbufend > 0) && devbufend < devbufsiz)
+              (len < devbufsiz || devbufend > 0) && devbufend < devbufsiz)
 	    {
 	      bytes_to_write = min (len, devbufsiz - devbufend);
 	      memcpy (devbuf + devbufend, p, bytes_to_write);
@@ -467,34 +452,19 @@ fhandler_dev_raw::dup (fhandler_base *child)
 
       fhc->devbufsiz = devbufsiz;
       if (devbufsiz > 1L)
-	fhc->devbuf = new char [devbufsiz];
-      fhc->devbufstart = 0;
-      fhc->devbufend = 0;
+	{
+	  fhc->devbuf = new char[devbufsiz];
+	  memcpy (fhc->devbuf, devbuf, devbufend);
+	}
+      fhc->devbufstart = devbufstart;
+      fhc->devbufend = devbufend;
       fhc->eom_detected = eom_detected;
       fhc->eof_detected = eof_detected;
-      fhc->lastblk_to_read = 0;
+      fhc->lastblk_to_read = lastblk_to_read;
       fhc->varblkop = varblkop;
       fhc->unit = unit;
     }
   return ret;
-}
-
-void
-fhandler_dev_raw::fixup_after_fork (HANDLE)
-{
-  devbufstart = 0;
-  devbufend = 0;
-  lastblk_to_read = 0;
-}
-
-void
-fhandler_dev_raw::fixup_after_exec (HANDLE)
-{
-  if (devbufsiz > 1L)
-    devbuf = new char [devbufsiz];
-  devbufstart = 0;
-  devbufend = 0;
-  lastblk_to_read = 0;
 }
 
 int
@@ -526,12 +496,12 @@ fhandler_dev_raw::ioctl (unsigned int cmd, void *buf)
 	      ret = ERROR_INVALID_PARAMETER;
 	    else if (!devbuf || op->rd_parm != devbufsiz)
 	      {
-		char *buf = new char [op->rd_parm];
-		if (devbufsiz > 1L)
+		char *buf = new char[op->rd_parm];
+		if (devbuf)
 		  {
 		    memcpy (buf, devbuf + devbufstart, devbufend - devbufstart);
 		    devbufend -= devbufstart;
-		    delete [] devbuf;
+		    delete[]devbuf;
 		  }
 		else
 		  devbufend = 0;

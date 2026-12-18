@@ -1,6 +1,6 @@
 /* cygrun.c: testsuite support program
 
-   Copyright 1999, 2000, 2001 Red Hat, Inc.
+   Copyright 1999 Cygnus Solutions.
 
 This file is part of Cygwin.
 
@@ -15,7 +15,6 @@ details. */
 
 #include <stdio.h>
 #include <windows.h>
-#include <stdlib.h>
 
 int
 main(int argc, char **argv)
@@ -30,7 +29,7 @@ main(int argc, char **argv)
       exit (0);
     }
 
-  putenv("CYGWIN_TESTING=1");
+  setenv("CYGWIN_TESTING", "1");
   SetEnvironmentVariable("CYGWIN_TESTING", "1");
 
   memset(&sa, 0, sizeof(sa));

@@ -1,31 +1,22 @@
 /* dll_init.cc
 
-   Copyright 1998, 1999, 2000, 2001 Red Hat, Inc.
+   Copyright 1998, 1999, 2000 Cygnus Solutions.
 
 This software is a copyrighted work licensed under the terms of the
 Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
 details. */
 
-#include "winsup.h"
 #include <stdlib.h>
-#include <errno.h>
+#include "winsup.h"
 #include "exceptions.h"
-#include "cygerrno.h"
-#include "perprocess.h"
 #include "dll_init.h"
-#include "environ.h"
-#include "security.h"
-#include "fhandler.h"
-#include "path.h"
-#include "dtable.h"
-#include "cygheap.h"
 
 extern void __stdcall check_sanity_and_sync (per_process *);
 
 dll_list NO_COPY dlls;
 
 static NO_COPY int in_forkee = 0;
-static int dll_global_dtors_recorded;
+static int dll_global_dtors_recorded = 0;
 
 /* Run destructors for all DLLs on exit. */
 static void
@@ -49,7 +40,7 @@ per_module::run_ctors ()
       int i;
       for (i = 1; pfunc[i]; i++);
 
-      for (int j = i - 1; j > 0; j--)
+      for (int j = i - 1; j > 0; j-- )
 	(pfunc[j]) ();
     }
 }
@@ -98,7 +89,7 @@ dll_list::operator[] (const char *name)
   return NULL;
 }
 
-#define RETRIES 1000
+#define RETRIES 100
 
 /* Allocate space for a dll struct contiguous with the just-loaded dll. */
 dll *
@@ -259,7 +250,7 @@ release_upto (const char *name, DWORD here)
       {
 	size = mb.RegionSize;
 	if (!(mb.State == MEM_RESERVE && mb.AllocationProtect == PAGE_NOACCESS &&
-	    ((void *) start < cygheap->heapbase || (void *) start > cygheap->heaptop)))
+	    ((void *) start < user_data->heapbase || (void *) start > user_data->heaptop)))
 	  continue;
 	if (!VirtualFree ((void *) start, 0, MEM_RELEASE))
 	  api_fatal ("couldn't release memory %p(%d) for '%s' alignment, %E\n",
@@ -276,7 +267,7 @@ dll_list::load_after_fork (HANDLE parent, dll *first)
   int try2 = 0;
   dll d;
 
-  void *next = first;
+  void *next = first; 
   while (next)
     {
       DWORD nb;
@@ -369,7 +360,7 @@ dll_dllcrt0 (HMODULE h, per_process *p)
      all of cygwin's internal structures may have been set up. */
   if (!d || (cygwin_finished_initializing && !d->init ()))
     return -1;
-
+  
   return (DWORD) d;
 }
 

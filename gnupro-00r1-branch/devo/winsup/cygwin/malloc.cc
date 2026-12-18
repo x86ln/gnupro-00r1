@@ -1,8 +1,8 @@
-/* malloc.cc
+/* malloc.cc for WIN32.
 
-   Copyright 1996, 1997, 1998, 1999, 2000, 2001 Red Hat, Inc.
+   Copyright 1996, 1997, 1998 Cygnus Solutions.
 
-   Originally written by Steve Chamberlain of Cygnus Support
+   Written by Steve Chamberlain of Cygnus Support
    sac@cygnus.com
 
 This file is part of Cygwin.
@@ -13,17 +13,6 @@ details. */
 
 #include "winsup.h"
 #include <stdlib.h>
-#include <assert.h>
-#include "security.h"
-#include "fhandler.h"
-#include "path.h"
-#include "dtable.h"
-#include <errno.h>
-#include "cygerrno.h"
-#include "cygheap.h"
-#include "heap.h"
-#include "sync.h"
-#include "perprocess.h"
 
 /* we provide these stubs to call into a user's
    provided malloc if there is one - otherwise
@@ -31,7 +20,7 @@ details. */
    problems if malloced on our heap and free'd on theirs.
 */
 
-static int export_malloc_called;
+static int export_malloc_called = 0;
 static int use_internal_malloc = 1;
 
 #undef in
@@ -70,8 +59,6 @@ extern "C" void
 _free_r (struct _reent *, void *p)
 {
   export_malloc_called = 1;
-  assert (!incygheap (p));
-  assert (inheap (p));
   free (p);
 }
 #undef free
@@ -80,8 +67,6 @@ extern "C" void *
 _realloc_r (struct _reent *, void *p, size_t size)
 {
   export_malloc_called = 1;
-  assert (!incygheap (p));
-  assert (inheap (p));
   return realloc (p, size);
 }
 #undef realloc
@@ -136,6 +121,61 @@ calloc (size_t nmemb, size_t size)
   res = user_data->calloc (nmemb, size);
   return res;
 }
+#endif
+
+/* These routines are used by the application if it
+   doesn't provide its own malloc. */
+
+extern "C"
+void
+export_free (void *p)
+{
+  malloc_printf ("(%p), called by %x", p, ((int *)&p)[-1]);
+  if (use_internal_malloc)
+    _free_r (_impure_ptr, p);
+  else
+    user_data->free (p);
+}
+
+extern "C"
+void *
+export_malloc (int size)
+{
+  void *res;
+  export_malloc_called = 1;
+  if (use_internal_malloc)
+    res = _malloc_r (_impure_ptr, size);
+  else
+    res = user_data->malloc (size);
+  malloc_printf ("(%d) = %x, called by %x", size, res, ((int *)&size)[-1]);
+  return res;
+}
+
+extern "C"
+void *
+export_realloc (void *p, int size)
+{
+  void *res;
+  if (use_internal_malloc)
+    res = _realloc_r (_impure_ptr, p, size);
+  else
+    res = user_data->realloc (p, size);
+  malloc_printf ("(%x, %d) = %x, called by %x", p, size, res, ((int *)&p)[-1]);
+  return res;
+}
+
+extern "C"
+void *
+export_calloc (size_t nmemb, size_t size)
+{
+  void *res;
+  if (use_internal_malloc)
+    res = _calloc_r (_impure_ptr, nmemb, size);
+  else
+    res = user_data->calloc (nmemb, size);
+  malloc_printf ("(%d, %d) = %x, called by %x", nmemb, size, res, ((int *)&nmemb)[-1]);
+  return res;
+}
 
 extern "C" char *
 strdup (const char *s)
@@ -151,57 +191,6 @@ extern "C" char *
 _strdup_r (struct _reent *, const char *s)
 {
   return strdup (s);
-}
-#endif
-
-/* These routines are used by the application if it
-   doesn't provide its own malloc. */
-
-extern "C" void
-export_free (void *p)
-{
-  malloc_printf ("(%p), called by %x", p, ((int *)&p)[-1]);
-  if (use_internal_malloc)
-    _free_r (_impure_ptr, p);
-  else
-    user_data->free (p);
-}
-
-extern "C" void *
-export_malloc (int size)
-{
-  void *res;
-  export_malloc_called = 1;
-  if (use_internal_malloc)
-    res = _malloc_r (_impure_ptr, size);
-  else
-    res = user_data->malloc (size);
-  malloc_printf ("(%d) = %x, called by %x", size, res, ((int *)&size)[-1]);
-  return res;
-}
-
-extern "C" void *
-export_realloc (void *p, int size)
-{
-  void *res;
-  if (use_internal_malloc)
-    res = _realloc_r (_impure_ptr, p, size);
-  else
-    res = user_data->realloc (p, size);
-  malloc_printf ("(%x, %d) = %x, called by %x", p, size, res, ((int *)&p)[-1]);
-  return res;
-}
-
-extern "C" void *
-export_calloc (size_t nmemb, size_t size)
-{
-  void *res;
-  if (use_internal_malloc)
-    res = _calloc_r (_impure_ptr, nmemb, size);
-  else
-    res = user_data->calloc (nmemb, size);
-  malloc_printf ("(%d, %d) = %x, called by %x", nmemb, size, res, ((int *)&nmemb)[-1]);
-  return res;
 }
 
 /* We use a critical section to lock access to the malloc data
@@ -233,13 +222,15 @@ malloc_init ()
     }
 }
 
-extern "C" void
+extern "C"
+void
 __malloc_lock (struct _reent *)
 {
   mprotect->acquire ();
 }
 
-extern "C" void
+extern "C"
+void
 __malloc_unlock (struct _reent *)
 {
   mprotect->release ();

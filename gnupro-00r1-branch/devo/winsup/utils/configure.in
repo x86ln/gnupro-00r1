@@ -1,8 +1,8 @@
 dnl Autoconf configure script for Cygwin utilities.
-dnl Copyright 1996, 1997, 1998, 1999, 2000 Cygnus Solutions.
+dnl Copyright 1996, 1997 Cygnus Solutions.
 dnl
 dnl This file is part of Cygwin.
-dnl
+dnl 
 dnl This software is a copyrighted work licensed under the terms of the
 dnl Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
 dnl details.
@@ -51,22 +51,9 @@ else
 fi
 ])
 
-AC_DEFUN(LIB_AC_PROG_CXX,
-[AC_BEFORE([$0], [AC_PROG_CPP])dnl
-AC_CHECK_TOOL(CXX, g++, g++)
-if test -z "$CXX"; then
-  AC_CHECK_PROG(CXX, c++, c++, , , )
-  test -z "$CC" && AC_MSG_ERROR([no acceptable cc found in \$PATH])
-fi
-
-CXXFLAGS='$(CFLAGS)'
-])
+LIB_AC_PROG_CC
 
 AC_CANONICAL_SYSTEM
-
-LIB_AC_PROG_CC
-LIB_AC_PROG_CXX
-
 AC_ARG_PROGRAM
 
 if test "x$cross_compiling" = "xyes"; then

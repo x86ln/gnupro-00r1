@@ -17,14 +17,12 @@
 extern "C" {
 #endif
 
-#if !defined ( _BSDTYPES_DEFINED )
-/* also defined in gmon.h and in cygwin's sys/types */
+#ifndef _SYS_TYPES_H
 typedef unsigned char	u_char;
 typedef unsigned short	u_short;
 typedef unsigned int	u_int;
 typedef unsigned long	u_long;
-#define _BSDTYPES_DEFINED
-#endif /* !defined  _BSDTYPES_DEFINED */
+#endif /* ndef _SYS_TYPES_H */
 typedef u_int	SOCKET;
 #ifndef FD_SETSIZE
 #define FD_SETSIZE	64
@@ -35,10 +33,8 @@ typedef u_int	SOCKET;
 #define SD_SEND         0x01
 #define SD_BOTH         0x02
 
-#ifndef _SYS_TYPES_FD_SET
-/* fd_set may have be defined by the newlib <sys/types.h>
- * if  __USE_W32_SOCKETS not defined.
- */
+#ifndef _SYS_TYPES_H
+/* fd_set may have been defined by the newlib <sys/types.h>.  */
 #ifdef fd_set
 #undef fd_set
 #endif
@@ -73,12 +69,8 @@ for (__i = 0; __i < ((fd_set *)(set))->fd_count ; __i++) {\
 #ifndef FD_ISSET
 #define FD_ISSET(fd, set) __WSAFDIsSet((SOCKET)(fd), (fd_set *)(set))
 #endif
-#elif !defined(USE_SYS_TYPES_FD_SET)
-#warning "fd_set and associated macros have been defined in sys/types.  \
-    This can cause runtime problems with W32 sockets" 
-#endif /* ndef _SYS_TYPES_FD_SET */
-
-#if !(defined (__INSIDE_CYGWIN__) || defined (__INSIDE_MSYS__))
+#endif /* ndef _SYS_TYPES_H */
+#ifndef __INSIDE_CYGWIN__
 struct timeval {
 	long    tv_sec;
 	long    tv_usec;
@@ -95,25 +87,25 @@ struct linger {
 	u_short l_onoff;
 	u_short l_linger;
 };
+#endif /* ndef __INSIDE_CYGWIN__ */
 #define timerisset(tvp)	 ((tvp)->tv_sec || (tvp)->tv_usec)
 #define timercmp(tvp, uvp, cmp) \
 	(((tvp)->tv_sec != (uvp)->tv_sec) ? \
 	((tvp)->tv_sec cmp (uvp)->tv_sec) : \
 	((tvp)->tv_usec cmp (uvp)->tv_usec))
 #define timerclear(tvp)	 (tvp)->tv_sec = (tvp)->tv_usec = 0
-#endif /* ! (__INSIDE_CYGWIN__ || __INSIDE_MSYS__) */
 #define IOCPARM_MASK	0x7f
 #define IOC_VOID	0x20000000
 #define IOC_OUT	0x40000000
 #define IOC_IN	0x80000000
 #define IOC_INOUT	(IOC_IN|IOC_OUT)
 
-#if !(defined (__INSIDE_CYGWIN__) || defined (__INSIDE_MSYS__))
+#ifndef __INSIDE_CYGWIN__
 #define _IO(x,y)	(IOC_VOID|((x)<<8)|(y))
 #define _IOR(x,y,t)	(IOC_OUT|(((long)sizeof(t)&IOCPARM_MASK)<<16)|((x)<<8)|(y))
 #define _IOW(x,y,t)	(IOC_IN|(((long)sizeof(t)&IOCPARM_MASK)<<16)|((x)<<8)|(y))
 #define FIONBIO	_IOW('f', 126, u_long)
-#endif /* ! (__INSIDE_CYGWIN__ || __INSIDE_MSYS__) */
+#endif /* ndef __INSIDE_CYGWIN__ */
 
 #define FIONREAD	_IOR('f', 127, u_long)
 #define FIOASYNC	_IOW('f', 125, u_long)
@@ -123,7 +115,7 @@ struct linger {
 #define SIOCGLOWAT	_IOR('s',  3, u_long)
 #define SIOCATMARK	_IOR('s',  7, u_long)
 
-#if !(defined (__INSIDE_CYGWIN__) || defined (__INSIDE_MSYS__))
+#ifndef __INSIDE_CYGWIN__
 struct netent {
 	char	* n_name;
 	char	**n_aliases;
@@ -141,12 +133,11 @@ struct  protoent {
 	char	**p_aliases;
 	short	p_proto;
 };
-#endif /* ! (__INSIDE_CYGWIN__ || __INSIDE_MSYS__) */
+#endif /* __INSIDE_CYGWIN__ */
 
 #define IPPROTO_IP	0
 #define IPPROTO_ICMP	1
-#define IPPROTO_IGMP 2
-#define IPPROTO_GGP 3
+#define IPPROTO_GGP	2
 #define IPPROTO_TCP	6
 #define IPPROTO_PUP	12
 #define IPPROTO_UDP	17
@@ -232,7 +223,7 @@ typedef struct WSAData {
 } WSADATA;
 typedef WSADATA *LPWSADATA;
 
-#if !(defined (__INSIDE_CYGWIN__) || defined (__INSIDE_MSYS__))
+#ifndef __INSIDE_CYGWIN__
 #define IP_OPTIONS	1
 #define SO_DEBUG	1
 #define SO_ACCEPTCONN	2
@@ -252,18 +243,27 @@ typedef WSADATA *LPWSADATA;
 #define SO_RCVTIMEO	0x1006
 #define SO_ERROR	0x1007
 #define SO_TYPE	0x1008
-#endif /* ! (__INSIDE_CYGWIN__ || __INSIDE_MSYS__) */
-/*
- * Note that the next 5 IP defines are specific to WinSock 1.1 (wsock32.dll).
- * They will cause errors or unexpected results if used with the
- * (gs)etsockopts exported from the WinSock 2 lib, ws2_32.dll. Refer ws2tcpip.h.
- */         
+#define SO_CONNDATA	0x7000
+#define SO_CONNOPT	0x7001
+#define SO_DISCDATA	0x7002
+#define SO_DISCOPT	0x7003
+#define SO_CONNDATALEN	0x7004
+#define SO_CONNOPTLEN	0x7005
+#define SO_DISCDATALEN	0x7006
+#define SO_DISCOPTLEN	0x7007
+#define SO_OPENTYPE	0x7008
+#define SO_SYNCHRONOUS_ALERT	0x10
+#define SO_SYNCHRONOUS_NONALERT	0x20
+#define SO_MAXDG	0x7009
+#define SO_MAXPATHDG	0x700A
+#define SO_UPDATE_ACCEPT_CONTEXT	0x700B
+#define SO_CONNECT_TIME	0x700C
+#endif
 #define IP_MULTICAST_IF	2
 #define IP_MULTICAST_TTL	3
 #define IP_MULTICAST_LOOP	4
 #define IP_ADD_MEMBERSHIP	5
 #define IP_DROP_MEMBERSHIP  6
-
 #define IP_DEFAULT_MULTICAST_TTL   1
 #define IP_DEFAULT_MULTICAST_LOOP  1
 #define IP_MAX_MEMBERSHIPS	 20
@@ -279,6 +279,7 @@ struct ip_mreq {
 #define SOCK_RDM	4
 #define SOCK_SEQPACKET	5
 #define TCP_NODELAY	0x0001
+#define TCP_BSDURGENT	0x7000
 #define AF_UNSPEC	0
 #define AF_UNIX	1
 #define AF_INET	2
@@ -305,13 +306,13 @@ struct ip_mreq {
 #define	AF_BAN	21
 #define AF_ATM	22
 #define AF_INET6	23
-#if !(defined (__INSIDE_CYGWIN__) || defined (__INSIDE_MSYS__))
+#ifndef __INSIDE_CYGWIN__
 #define AF_MAX	24
 struct sockaddr {
 	u_short sa_family;
 	char	sa_data[14];
 };
-#endif /* ! (__INSIDE_CYGWIN__ || __INSIDE_MSYS__) */
+#endif /* ndef __INSIDE_CYGWIN__ */
 
 struct sockproto {
 	u_short sp_family;
@@ -345,11 +346,11 @@ struct sockproto {
 #define PF_MAX	AF_MAX
 #define SOL_SOCKET	0xffff
 #define SOMAXCONN	5
-#if !(defined (__INSIDE_CYGWIN__) || defined (__INSIDE_MSYS__))
+#ifndef __INSIDE_CYGWIN__
 #define MSG_OOB	1
 #define MSG_PEEK	2
 #define MSG_DONTROUTE	4
-#endif  /* ! (__INSIDE_CYGWIN__ || __INSIDE_MSYS__) */
+#endif  /* ndef __INSIDE_CYGWIN__ */
 #define MSG_MAXIOVLEN	16
 #define MSG_PARTIAL	0x8000
 #define MAXGETHOSTSTRUCT	1024
@@ -412,14 +413,14 @@ struct sockproto {
 #define WSANO_RECOVERY	(WSABASEERR+1003)
 #define WSANO_DATA	(WSABASEERR+1004)
 #define WSANO_ADDRESS	WSANO_DATA
-#if !(defined (__INSIDE_CYGWIN__) || defined (__INSIDE_MSYS__))
+#ifndef __INSIDE_CYGWIN__
 #define h_errno WSAGetLastError()
 #define HOST_NOT_FOUND	WSAHOST_NOT_FOUND
 #define TRY_AGAIN	WSATRY_AGAIN
 #define NO_RECOVERY	WSANO_RECOVERY
 #define NO_DATA	WSANO_DATA
 #define NO_ADDRESS	WSANO_ADDRESS
-#endif /* ! (__INSIDE_CYGWIN__ || __INSIDE_MSYS__) */
+#endif
 SOCKET PASCAL accept(SOCKET,struct sockaddr*,int*);
 int PASCAL bind(SOCKET,const struct sockaddr*,int);
 int PASCAL closesocket(SOCKET);
@@ -429,7 +430,7 @@ int PASCAL getpeername(SOCKET,struct sockaddr*,int*);
 int PASCAL getsockname(SOCKET,struct sockaddr*,int*);
 int PASCAL getsockopt(SOCKET,int,int,char*,int*);
 unsigned long PASCAL inet_addr(const char*);
-DECLARE_STDCALL_P(char *) inet_ntoa(struct in_addr);
+PASCAL char *inet_ntoa(struct in_addr);
 int PASCAL listen(SOCKET,int);
 int PASCAL recv(SOCKET,char*,int,int);
 int PASCAL recvfrom(SOCKET,char*,int,int,struct sockaddr*,int*);
@@ -438,12 +439,12 @@ int PASCAL sendto(SOCKET,const char*,int,int,const struct sockaddr*,int);
 int PASCAL setsockopt(SOCKET,int,int,const char*,int);
 int PASCAL shutdown(SOCKET,int);
 SOCKET PASCAL socket(int,int,int);
-DECLARE_STDCALL_P(struct hostent *) gethostbyaddr(const char*,int,int);
-DECLARE_STDCALL_P(struct hostent *) gethostbyname(const char*);
-DECLARE_STDCALL_P(struct servent *) getservbyport(int,const char*);
-DECLARE_STDCALL_P(struct servent *) getservbyname(const char*,const char*);
-DECLARE_STDCALL_P(struct protoent *) getprotobynumber(int);
-DECLARE_STDCALL_P(struct protoent *) getprotobyname(const char*);
+PASCAL struct hostent *gethostbyaddr(const char*,int,int);
+PASCAL struct hostent *gethostbyname(const char*);
+PASCAL struct servent *getservbyport(int,const char*);
+PASCAL struct servent *getservbyname(const char*,const char*);
+PASCAL struct protoent *getprotobynumber(int);
+PASCAL struct protoent *getprotobyname(const char*);
 int PASCAL WSAStartup(WORD,LPWSADATA);
 int PASCAL WSACleanup(void);
 void PASCAL WSASetLastError(int);
@@ -460,14 +461,24 @@ HANDLE PASCAL WSAAsyncGetHostByName(HWND,u_int,const char*,char*,int);
 HANDLE PASCAL WSAAsyncGetHostByAddr(HWND,u_int,const char*,int,int,char*,int);
 int PASCAL WSACancelAsyncRequest(HANDLE);
 int PASCAL WSAAsyncSelect(SOCKET,HWND,u_int,long);
-#if !(defined (__INSIDE_CYGWIN__) || defined (__INSIDE_MSYS__))
+int PASCAL WSARecvEx(SOCKET,char*,int,int*);
+typedef struct _TRANSMIT_FILE_BUFFERS {
+	PVOID Head;
+	DWORD HeadLength;
+	PVOID Tail;
+	DWORD TailLength;
+} TRANSMIT_FILE_BUFFERS, *PTRANSMIT_FILE_BUFFERS, *LPTRANSMIT_FILE_BUFFERS;
+BOOL PASCAL TransmitFile(SOCKET,HANDLE,DWORD,DWORD,LPOVERLAPPED,LPTRANSMIT_FILE_BUFFERS,DWORD);
+BOOL PASCAL AcceptEx(SOCKET,SOCKET,PVOID,DWORD,DWORD,DWORD,LPDWORD,LPOVERLAPPED);
+VOID PASCAL GetAcceptExSockaddrs(PVOID,DWORD,DWORD,DWORD,struct sockaddr**, LPINT, struct sockaddr**, LPINT);
+#ifndef __INSIDE_CYGWIN__
 u_long PASCAL htonl(u_long);
 u_long PASCAL ntohl(u_long);
 u_short PASCAL htons(u_short);
 u_short PASCAL ntohs(u_short);
 int PASCAL select(int nfds,fd_set*,fd_set*,fd_set*,const struct timeval*);
 int PASCAL gethostname(char*,int);
-#endif /* ! (__INSIDE_CYGWIN__ || __INSIDE_MSYS__) */
+#endif /* ndef __INSIDE_CYGWIN__ */
 
 #define WSAMAKEASYNCREPLY(b,e)	MAKELONG(b,e)
 #define WSAMAKESELECTREPLY(e,error)	MAKELONG(e,error)
@@ -507,19 +518,4 @@ typedef struct timeval *LPTIMEVAL;
 #ifdef __cplusplus
 }
 #endif
-/*
- * Recent MSDN docs indicate that the MS-specific extensions exported from
- * mswsock.dll (AcceptEx, TransmitFile. WSARecEx and GetAcceptExSockaddrs) are
- * declared in mswsock.h. These extensions are not supported on W9x or WinCE.
- * However, code using WinSock 1.1 API may expect the declarations and
- * associated defines to be in this header. Thus we include mswsock.h here.
- *
- * When linking against the WinSock 1.1 lib, wsock32.dll, the mswsock functions
- * are automatically routed to mswsock.dll (on platforms with support).
- * The WinSock 2 lib, ws2_32.dll, does not contain any references to
- * the mswsock extensions. 
- */
-
-#include <mswsock.h>
-
 #endif

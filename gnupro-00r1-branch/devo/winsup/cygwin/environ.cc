@@ -1,58 +1,35 @@
 /* environ.cc: Cygwin-adopted functions from newlib to manipulate
    process's environment.
 
-   Copyright 1997, 1998, 1999, 2000, 2001 Red Hat, Inc.
+   Copyright 1997, 1998, 1999, 2000 Cygnus Solutions.
 
 This software is a copyrighted work licensed under the terms of the
 Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
 details. */
 
-#include "winsup.h"
 #include <errno.h>
 #include <stdlib.h>
+#include "winsup.h"
 #include <stddef.h>
 #include <ctype.h>
 #include <fcntl.h>
-#include <sys/cygwin.h>
-#include <cygwin/version.h>
-#include "sync.h"
-#include "sigproc.h"
-#include "pinfo.h"
-#include "perprocess.h"
-#include "security.h"
-#include "fhandler.h"
-#include "path.h"
-#include "cygerrno.h"
-#include "dtable.h"
-#include "cygheap.h"
-#include "registry.h"
-#include "environ.h"
 
 extern BOOL allow_glob;
-extern bool ignore_case_with_glob;
 extern BOOL allow_ntea;
-extern BOOL allow_smbntsec;
-extern BOOL allow_winsymlinks;
 extern BOOL strip_title_path;
-extern int pcheck_case;
-extern int subauth_id;
-BOOL reset_com = FALSE;
+extern DWORD chunksize;
+BOOL reset_com = TRUE;
 static BOOL envcache = TRUE;
 
-static char **lastenviron;
-
-#define ENVMALLOC \
-  (CYGWIN_VERSION_DLL_MAKE_COMBINED (user_data->api_major, user_data->api_minor) \
-	  <= CYGWIN_VERSION_DLL_MALLOC_ENV)
-
 /* List of names which are converted from dos to unix
-   on the way in and back again on the way out.
-
-   PATH needs to be here because CreateProcess uses it and gdb uses
-   CreateProcess.  HOME is here because most shells use it and would be
-   confused by Windows style path names.  */
+ * on the way in and back again on the way out.
+ *
+ * PATH needs to be here because CreateProcess uses it and gdb uses
+ * CreateProcess.  HOME is here because most shells use it and would be
+ * confused by Windows style path names.
+ */
 static int return_MAX_PATH (const char *) {return MAX_PATH;}
-static NO_COPY win_env conv_envvars[] =
+static win_env conv_envvars[] =
   {
     {"PATH=", 5, NULL, NULL, cygwin_win32_to_posix_path_list,
      cygwin_posix_to_win32_path_list,
@@ -71,12 +48,9 @@ static NO_COPY win_env conv_envvars[] =
     {NULL, 0, NULL, NULL, NULL, NULL, 0, 0}
   };
 
-static unsigned char conv_start_chars[256] = {0};
-
 void
 win_env::add_cache (const char *in_posix, const char *in_native)
 {
-  MALLOC_CHECK;
   posix = (char *) realloc (posix, strlen (in_posix) + 1);
   strcpy (posix, in_posix);
   if (in_native)
@@ -91,7 +65,6 @@ win_env::add_cache (const char *in_posix, const char *in_native)
       (void) strcpy (native, name);
       towin32 (in_posix, native + namelen);
     }
-  MALLOC_CHECK;
   debug_printf ("posix %s", posix);
   debug_printf ("native %s", native);
 }
@@ -105,18 +78,15 @@ win_env::add_cache (const char *in_posix, const char *in_native)
 win_env * __stdcall
 getwinenv (const char *env, const char *in_posix)
 {
-  if (!conv_start_chars[(unsigned char)*env])
-    return NULL;
-
   for (int i = 0; conv_envvars[i].name != NULL; i++)
-    if (strncmp (env, conv_envvars[i].name, conv_envvars[i].namelen) == 0)
+    if (strncasematch (env, conv_envvars[i].name, conv_envvars[i].namelen))
       {
-	win_env * const we = conv_envvars + i;
+	win_env *we = conv_envvars + i;
 	const char *val;
-	if (!cur_environ () || !(val = in_posix ?: getenv(we->name)))
+	if (!environ || !(val = in_posix ?: getenv(we->name)))
 	  debug_printf ("can't set native for %s since no environ yet",
 			we->name);
-	else if (!envcache || !we->posix || strcmp (val, we->posix) != 0)
+	else if (!envcache || !we->posix || strcmp (val, we->posix))
 	      we->add_cache (val);
 	return we;
       }
@@ -126,28 +96,31 @@ getwinenv (const char *env, const char *in_posix)
 /* Convert windows path specs to POSIX, if appropriate.
  */
 static void __stdcall
-posify (char **here, const char *value)
+posify (int already_posix, char **here, const char *value)
 {
   char *src = *here;
   win_env *conv;
+  int len = strcspn (src, "=") + 1;
 
   if (!(conv = getwinenv (src)))
     return;
 
-  int len = strcspn (src, "=") + 1;
+  if (already_posix)
+    conv->add_cache (value, NULL);
+  else
+    {
+      /* Turn all the items from c:<foo>;<bar> into their
+	 mounted equivalents - if there is one.  */
 
-  /* Turn all the items from c:<foo>;<bar> into their
-     mounted equivalents - if there is one.  */
+      char *outenv = (char *) malloc (1 + len + conv->posix_len (value));
+      memcpy (outenv, src, len);
+      conv->toposix (value, outenv + len);
+      conv->add_cache (outenv + len, value);
 
-  char *outenv = (char *) malloc (1 + len + conv->posix_len (value));
-  memcpy (outenv, src, len);
-  conv->toposix (value, outenv + len);
-  conv->add_cache (outenv + len, *value != '/' ? value : NULL);
-
-  debug_printf ("env var converted to %s", outenv);
-  *here = outenv;
-  free (src);
-  MALLOC_CHECK;
+      debug_printf ("env var converted to %s", outenv);
+      *here = outenv;
+      free (src);
+    }
 }
 
 /*
@@ -173,14 +146,13 @@ my_findenv (const char *name, int *offset)
       len++;
     }
 
-  for (p = cur_environ (); *p; ++p)
+  for (p = environ; *p; ++p)
     if (!strncmp (*p, name, len))
       if (*(c = *p + len) == '=')
 	{
-	  *offset = p - cur_environ ();
+	  *offset = p - environ;
 	  return (char *) (++c);
 	}
-  MALLOC_CHECK;
   return NULL;
 }
 
@@ -195,16 +167,6 @@ getenv (const char *name)
   int offset;
 
   return my_findenv (name, &offset);
-}
-
-extern int __stdcall
-envsize (const char * const *in_envp, int debug_print)
-{
-  const char * const *envp;
-  for (envp = in_envp; *envp; envp++)
-    if (debug_print)
-      debug_printf ("%s", *envp);
-  return (1 + envp - in_envp) * sizeof (const char *);
 }
 
 /* Takes similar arguments to setenv except that overwrite is
@@ -234,26 +196,19 @@ _addenv (const char *name, const char *value, int overwrite)
     }
   else
     {				/* Create new slot. */
-      int sz = envsize (cur_environ ());
-      int allocsz = sz + (2 * sizeof (char *));
+      char **env;
 
-      offset = (sz - 1) / sizeof (char *);
+      /* Search for the end of the environment. */
+      for (env = environ; *env; env++)
+	continue;
+
+      offset = env - environ;	/* Number of elements currently in environ. */
 
       /* Allocate space for additional element plus terminating NULL. */
-      if (cur_environ () == lastenviron)
-	lastenviron = __cygwin_environ = (char **) realloc (cur_environ (),
-							    allocsz);
-      else if ((lastenviron = (char **) malloc (allocsz)) != NULL)
-	__cygwin_environ = (char **) memcpy ((char **) lastenviron,
-					     __cygwin_environ, sz);
-
+      __cygwin_environ = (char **) realloc (environ, (sizeof (char *) *
+						     (offset + 2)));
       if (!__cygwin_environ)
-	{
-#ifdef DEBUGGING
-	  try_to_debug ();
-#endif
-	  return -1;				/* Oops.  No more memory. */
-	}
+	return -1;		/* Oops.  No more memory. */
 
       __cygwin_environ[offset + 1] = NULL;	/* NULL terminate. */
       update_envptrs ();	/* Update any local copies of 'environ'. */
@@ -261,8 +216,8 @@ _addenv (const char *name, const char *value, int overwrite)
 
   char *envhere;
   if (!issetenv)
-    /* Not setenv. Just overwrite existing. */
-    envhere = cur_environ ()[offset] = (char *) (ENVMALLOC ? strdup (name) : name);
+    envhere = environ[offset] = (char *) name;	/* Not setenv. Just
+						   overwrite existing. */
   else
     {				/* setenv */
       /* Look for an '=' in the name and ignore anything after that if found. */
@@ -271,7 +226,7 @@ _addenv (const char *name, const char *value, int overwrite)
 
       int namelen = p - name;	/* Length of name. */
       /* Allocate enough space for name + '=' + value + '\0' */
-      envhere = cur_environ ()[offset] = (char *) malloc (namelen + valuelen + 2);
+      envhere = environ[offset] = (char *) malloc (namelen + valuelen + 2);
       if (!envhere)
 	return -1;		/* Oops.  No more memory. */
 
@@ -286,19 +241,21 @@ _addenv (const char *name, const char *value, int overwrite)
   if ((spenv = getwinenv (envhere)))
     spenv->add_cache (value);
 
-  MALLOC_CHECK;
   return 0;
 }
 
-/* putenv Sets an environment variable */
+/* putenv --
+ *	Sets an environment variable
+ */
+
 extern "C" int
 putenv (const char *str)
 {
   int res;
-  if ((res = check_null_empty_str (str)))
+  if ((res = check_null_empty_path (str)))
     {
       if (res == ENOENT)
-	return 0;
+        return 0;
       set_errno (res);
       return  -1;
     }
@@ -311,21 +268,25 @@ putenv (const char *str)
   return 0;
 }
 
-/* setenv -- Set the value of the environment variable "name" to be
-   "value".  If overwrite is set, replace any current value.  */
+/*
+ * setenv --
+ *	Set the value of the environment variable "name" to be
+ *	"value".  If overwrite is set, replace any current value.
+ */
+
 extern "C" int
 setenv (const char *name, const char *value, int overwrite)
 {
   int res;
-  if ((res = check_null_empty_str (value)) == EFAULT)
+  if ((res = check_null_empty_path (value)) == EFAULT)
     {
       set_errno (res);
       return  -1;
     }
-  if ((res = check_null_empty_str (name)))
+  if ((res = check_null_empty_path (name)))
     {
       if (res == ENOENT)
-	return 0;
+        return 0;
       set_errno (res);
       return  -1;
     }
@@ -334,7 +295,11 @@ setenv (const char *name, const char *value, int overwrite)
   return _addenv (name, value, !!overwrite);
 }
 
-/* unsetenv(name) -- Delete environment variable "name".  */
+/*
+ * unsetenv(name) --
+ *	Delete environment variable "name".
+ */
+
 extern "C" void
 unsetenv (const char *name)
 {
@@ -343,12 +308,13 @@ unsetenv (const char *name)
 
   while (my_findenv (name, &offset))	/* if set multiple times */
     /* Move up the rest of the array */
-    for (e = cur_environ () + offset; ; e++)
+    for (e = environ + offset; ; e++)
       if (!(*e = *(e + 1)))
 	break;
 }
 
 /* Turn environment variable part of a=b string into uppercase. */
+
 static __inline__ void
 ucenv (char *p, char *eq)
 {
@@ -362,7 +328,7 @@ ucenv (char *p, char *eq)
      we only do it for the first process in a session group. */
   for (; p < eq; p++)
     if (islower (*p))
-      *p = cyg_toupper (*p);
+      *p = toupper (*p);
 }
 
 /* Parse CYGWIN options */
@@ -377,117 +343,11 @@ enum settings
     set_process_state,
   };
 
-/* When BUF is:
-   null or empty: disables globbing
-   "ignorecase": enables case-insensitive globbing
-   anything else: enables case-sensitive globbing */
-static void
-glob_init (const char *buf)
-{
-  if (!buf || !*buf)
-    {
-      allow_glob = FALSE;
-      ignore_case_with_glob = FALSE;
-    }
-  else if (strncasematch (buf, "ignorecase", 10))
-    {
-      allow_glob = TRUE;
-      ignore_case_with_glob = TRUE;
-    }
-  else
-    {
-      allow_glob = TRUE;
-      ignore_case_with_glob = FALSE;
-    }
-}
-
-static void
-check_case_init (const char *buf)
-{
-  if (!buf || !*buf)
-    return;
-
-  if (strncmp (buf, "relax", 5)== 0)
-    {
-      pcheck_case = PCHECK_RELAXED;
-      debug_printf ("File case checking set to RELAXED");
-    }
-  else if (strcmp (buf, "adjust")== 0)
-    {
-      pcheck_case = PCHECK_ADJUST;
-      debug_printf ("File case checking set to ADJUST");
-    }
-  else if (strcmp (buf, "strict")== 0)
-    {
-      pcheck_case = PCHECK_STRICT;
-      debug_printf ("File case checking set to STRICT");
-    }
-  else
-    {
-      debug_printf ("Wrong case checking name: %s", buf);
-    }
-}
-
-void
-set_file_api_mode (codepage_type cp)
-{
-  if (cp == oem_cp)
-    {
-      SetFileApisToOEM ();
-      debug_printf ("File APIs set to OEM");
-    }
-  else if (cp == ansi_cp)
-    {
-      SetFileApisToANSI ();
-      debug_printf ("File APIs set to ANSI");
-    }
-}
-
-static void
-codepage_init (const char *buf)
-{
-  if (!buf || !*buf)
-    return;
-
-  if (strcmp (buf, "oem")== 0)
-    {
-      current_codepage = oem_cp;
-      set_file_api_mode (current_codepage);
-    }
-  else if (strcmp (buf, "ansi")== 0)
-    {
-      current_codepage = ansi_cp;
-      set_file_api_mode (current_codepage);
-    }
-  else
-    {
-      debug_printf ("Wrong codepage name: %s", buf);
-    }
-}
-
-static void
-subauth_id_init (const char *buf)
-{
-  if (!buf || !*buf)
-    return;
-
-  int i = strtol (buf, NULL, 0);
-
-  /* 0..127 are reserved by Microsoft, 132 is IIS subauthentication. */
-  if (i > 127 && i != 132 && i <= 255)
-    subauth_id = i;
-}
-
-static void
-set_chunksize (const char *buf)
-{
-  wincap.set_chunksize (strtol (buf, NULL, 0));
-}
-
 /* The structure below is used to set up an array which is used to
-   parse the CYGWIN environment variable or, if enabled, options from
-   the registry.  */
-static struct parse_thing
+ * parse the CYGWIN environment variable or, if enabled, options from
+ * the registry.
+ */
+struct parse_thing
   {
     const char *name;
     union parse_setting
@@ -505,35 +365,31 @@ static struct parse_thing
 	DWORD i;
 	const char *s;
       } values[2];
-  } known[] NO_COPY =
+  } known[] =
 {
-  {"binmode", {x: &binmode}, justset, NULL, {{O_TEXT}, {O_BINARY}}},
-  {"check_case", {func: &check_case_init}, isfunc, NULL, {{0}, {0}}},
-  {"codepage", {func: &codepage_init}, isfunc, NULL, {{0}, {0}}},
+  {"binmode", {x: &binmode}, justset, NULL, {{0}, {O_BINARY}}},
   {"envcache", {&envcache}, justset, NULL, {{TRUE}, {FALSE}}},
   {"error_start", {func: &error_start_init}, isfunc, NULL, {{0}, {0}}},
   {"export", {&export_settings}, justset, NULL, {{FALSE}, {TRUE}}},
-  {"forkchunk", {func: set_chunksize}, isfunc, NULL, {{0}, {0}}},
-  {"glob", {func: &glob_init}, isfunc, NULL, {{0}, {s: "normal"}}},
+  {"forkchunk", {x: &chunksize}, justset, NULL, {{8192}, {0}}},
+  {"glob", {&allow_glob}, justset, NULL, {{FALSE}, {TRUE}}},
   {"ntea", {&allow_ntea}, justset, NULL, {{FALSE}, {TRUE}}},
   {"ntsec", {&allow_ntsec}, justset, NULL, {{FALSE}, {TRUE}}},
-  {"smbntsec", {&allow_smbntsec}, justset, NULL, {{FALSE}, {TRUE}}},
   {"reset_com", {&reset_com}, justset, NULL, {{FALSE}, {TRUE}}},
   {"strip_title", {&strip_title_path}, justset, NULL, {{FALSE}, {TRUE}}},
-  {"subauth_id", {func: &subauth_id_init}, isfunc, NULL, {{0}, {0}}},
   {"title", {&display_title}, justset, NULL, {{FALSE}, {TRUE}}},
   {"tty", {NULL}, set_process_state, NULL, {{0}, {PID_USETTY}}},
-  {"winsymlinks", {&allow_winsymlinks}, justset, NULL, {{FALSE}, {TRUE}}},
   {NULL, {0}, justset, 0, {{0}, {0}}}
 };
 
 /* Parse a string of the form "something=stuff somethingelse=more-stuff",
-   silently ignoring unknown "somethings".  */
+ * silently ignoring unknown "somethings".
+ */
 static void __stdcall
 parse_options (char *buf)
 {
   int istrue;
-  char *p, *lasts;
+  char *p;
   parse_thing *k;
 
   if (buf == NULL)
@@ -555,9 +411,7 @@ parse_options (char *buf)
     }
 
   buf = strcpy ((char *) alloca (strlen (buf) + 1), buf);
-  for (p = strtok_r (buf, " \t", &lasts);
-       p != NULL;
-       p = strtok_r (NULL, " \t", &lasts))
+  for (p = strtok (buf, " \t"); p != NULL; p = strtok (NULL, " \t"))
     {
       if (!(istrue = !strncasematch (p, "no", 2)))
 	p += 2;
@@ -614,22 +468,22 @@ parse_options (char *buf)
 }
 
 /* Set options from the registry. */
+
 static void __stdcall
 regopt (const char *name)
 {
+  MALLOC_CHECK;
   /* FIXME: should not be under mount */
   reg_key r (KEY_READ, CYGWIN_INFO_PROGRAM_OPTIONS_NAME, NULL);
   char buf[MAX_PATH];
   char lname[strlen(name) + 1];
   strlwr (strcpy (lname, name));
+  MALLOC_CHECK;
   if (r.get_string (lname, buf, sizeof (buf) - 1, "") == ERROR_SUCCESS)
     parse_options (buf);
   else
     {
-      reg_key r1 (HKEY_LOCAL_MACHINE, KEY_READ, "SOFTWARE",
-		  CYGWIN_INFO_CYGNUS_REGISTRY_NAME,
-		  CYGWIN_INFO_CYGWIN_REGISTRY_NAME,
-		  CYGWIN_INFO_PROGRAM_OPTIONS_NAME, NULL);
+      reg_key r1 (HKEY_LOCAL_MACHINE, KEY_READ, CYGWIN_INFO_PROGRAM_OPTIONS_NAME, NULL);
       if (r1.get_string (lname, buf, sizeof (buf) - 1, "") == ERROR_SUCCESS)
 	parse_options (buf);
     }
@@ -637,28 +491,20 @@ regopt (const char *name)
 }
 
 /* Initialize the environ array.  Look for the CYGWIN environment
-   environment variable and set appropriate options from it.  */
+ * environment variable and set appropriate options from it.
+ */
 void
-environ_init (char **envp, int envc)
+environ_init (int already_posix)
 {
-  char *rawenv;
-  int i;
+  char *rawenv = GetEnvironmentStrings ();
+  int envsize, i;
   char *p;
-  char *newp;
+  char *newp, **envp;
   int sawTERM = 0;
-  bool envp_passed_in;
-  static char NO_COPY cygterm[] = "TERM=cygwin";
+  static char cygterm[] = "TERM=cygwin";
 
-  static int initted;
-  if (!initted)
-    {
-      for (int i = 0; conv_envvars[i].name != NULL; i++)
-	{
-	  conv_start_chars[cyg_tolower(conv_envvars[i].name[0])] = 1;
-	  conv_start_chars[cyg_toupper(conv_envvars[i].name[0])] = 1;
-	}
-      initted = 1;
-    }
+  /* Allocate space for environment + trailing NULL + CYGWIN env. */
+  envp = (char **) malloc ((4 + (envsize = 100)) * sizeof (char *));
 
   regopt ("default");
   if (myself->progname[0])
@@ -666,35 +512,9 @@ environ_init (char **envp, int envc)
 
 #ifdef NTSEC_ON_BY_DEFAULT
   /* Set ntsec explicit as default, if NT is running */
-  if (wincap.has_security ())
+  if (os_being_run == winNT)
     allow_ntsec = TRUE;
 #endif
-
-  if (!envp)
-    envp_passed_in = 0;
-  else
-    {
-      char **newenv = (char **) malloc (envc);
-      memcpy (newenv, envp, envc);
-      cfree (envp);
-
-      /* Older applications relied on the fact that cygwin malloced elements of the
-	 environment list.  */
-      envp = newenv;
-      if (ENVMALLOC)
-	for (char **e = newenv; *e; e++)
-	  {
-	    char *p = *e;
-	    *e = strdup (p);
-	    cfree (p);
-	  }
-      envp_passed_in = 1;
-      goto out;
-    }
-
-  /* Allocate space for environment + trailing NULL + CYGWIN env. */
-  lastenviron = envp = (char **) malloc ((4 + (envc = 100)) * sizeof (char *));
-  rawenv = GetEnvironmentStrings ();
 
   /* Current directory information is recorded as variables of the
      form "=X:=X:\foo\bar; these must be changed into something legal
@@ -703,44 +523,37 @@ environ_init (char **envp, int envc)
   for (i = 0, p = rawenv; *p != '\0'; p = strchr (p, '\0') + 1, i++)
     {
       newp = strdup (p);
-      if (i >= envc)
-	envp = (char **) realloc (envp, (4 + (envc += 100)) * sizeof (char *));
+      if (i >= envsize)
+	envp = (char **) realloc (envp, (4 + (envsize += 100)) *
+					    sizeof (char *));
       envp[i] = newp;
       if (*newp == '=')
 	*newp = '!';
       char *eq;
       if ((eq = strchr (newp, '=')) == NULL)
 	eq = strchr (newp, '\0');
-      if (!myself->ppid_handle)
+      if (!parent_alive)
 	ucenv (newp, eq);
-      if (*newp == 'T' && strncmp (newp, "TERM=", 5) == 0)
+      if (strncmp (newp, "TERM=", 5) == 0)
 	sawTERM = 1;
-      if (*newp == 'C' && strncmp (newp, "CYGWIN=", sizeof("CYGWIN=") - 1) == 0)
+      if (strncmp (newp, "CYGWIN=", sizeof("CYGWIN=") - 1) == 0)
 	parse_options (newp + sizeof("CYGWIN=") - 1);
-      if (*eq && conv_start_chars[(unsigned char)envp[i][0]])
-	posify (envp + i, *++eq ? eq : --eq);
-      debug_printf ("%p: %s", envp[i], envp[i]);
+      if (*eq)
+	posify (already_posix, envp + i, *++eq ? eq : --eq);
+      debug_printf ("%s", envp[i]);
     }
 
   if (!sawTERM)
     envp[i++] = cygterm;
   envp[i] = NULL;
-  FreeEnvironmentStrings (rawenv);
-
-out:
   __cygwin_environ = envp;
   update_envptrs ();
-  if (envp_passed_in)
-    {
-      p = getenv ("CYGWIN");
-      if (p)
-	parse_options (p);
-    }
   parse_options (NULL);
   MALLOC_CHECK;
 }
 
-/* Function called by qsort to sort environment strings.  */
+/* Function called by qsort to sort environment strings.
+ */
 static int
 env_sort (const void *a, const void *b)
 {
@@ -750,86 +563,43 @@ env_sort (const void *a, const void *b)
   return strcmp (*p, *q);
 }
 
-/* Keep this list in upper case and sorted */
-static const NO_COPY char* forced_winenv_vars [] =
-  {
-    "SYSTEMDRIVE",
-    "SYSTEMROOT",
-    NULL
-  };
-
-#define FORCED_WINENV_SIZE (sizeof (forced_winenv_vars) / sizeof (forced_winenv_vars[0]))
-
 /* Create a Windows-style environment block, i.e. a typical character buffer
-   filled with null terminated strings, terminated by double null characters.
-   Converts environment variables noted in conv_envvars into win32 form
-   prior to placing them in the string.  */
+ * filled with null terminated strings, terminated by double null characters.
+ * Converts environment variables noted in conv_envvars into win32 form
+ * prior to placing them in the string.
+ */
 char * __stdcall
 winenv (const char * const *envp, int keep_posix)
 {
   int len, n, tl;
   const char * const *srcp;
-  const char **dstp;
-  bool saw_forced_winenv[FORCED_WINENV_SIZE] = {0};
-  char *p;
-
-  debug_printf ("envp %p, keep_posix %d", envp, keep_posix);
-
-  tl = 0;
+  const char * *dstp;
 
   for (n = 0; envp[n]; n++)
     continue;
 
-  const char *newenvp[n + 1 + FORCED_WINENV_SIZE];
+  const char *newenvp[n + 1];
 
-  for (srcp = envp, dstp = newenvp; *srcp; srcp++, dstp++)
+  debug_printf ("envp %p, keep_posix %d", envp, keep_posix);
+
+  for (tl = 0, srcp = envp, dstp = newenvp; *srcp; srcp++, dstp++)
     {
-      len = strcspn (*srcp, "=");
+      len = strcspn (*srcp, "=") + 1;
       win_env *conv;
 
-      if (keep_posix || !(conv = getwinenv (*srcp, *srcp + len + 1)))
-	*dstp = *srcp;
+      if (!keep_posix && (conv = getwinenv (*srcp, *srcp + len)))
+	*dstp = conv->native;
       else
-	{
-	  p = (char *) alloca (strlen (conv->native) + 1);
-	  strcpy (p, conv->native);
-	  *dstp = p;
-	}
+	*dstp = *srcp;
       tl += strlen (*dstp) + 1;
       if ((*dstp)[0] == '!' && isdrive ((*dstp) + 1) && (*dstp)[3] == '=')
 	{
-	  p = (char *) alloca (strlen (*dstp) + 1);
+	  char *p = (char *) alloca (strlen (*dstp) + 1);
 	  strcpy (p, *dstp);
 	  *p = '=';
 	  *dstp = p;
 	}
-
-      for (int i = 0; forced_winenv_vars[i]; i++)
-	if (!saw_forced_winenv[i])
-	  saw_forced_winenv[i] = strncasematch (forced_winenv_vars[i], *srcp, len);
     }
-
-  char dum[1];
-  for (int i = 0; forced_winenv_vars[i]; i++)
-    if (!saw_forced_winenv[i])
-      {
-	int vallen = GetEnvironmentVariable (forced_winenv_vars[i], dum, 0);
-	if (vallen > 0)
-	  {
-	    int namelen = strlen (forced_winenv_vars[i]) + 1;
-	    p = (char *) alloca (namelen + ++vallen);
-	    strcpy (p, forced_winenv_vars[i]);
-	    strcat (p, "=");
-	    if (!GetEnvironmentVariable (forced_winenv_vars[i], p + namelen,
-					 vallen))
-	      debug_printf ("warning: %s not present in environment", *srcp);
-	    else
-	      {
-		*dstp++ = p;
-		tl += strlen (p) + 1;
-	      }
-	  }
-      }
 
   *dstp = NULL;		/* Terminate */
 

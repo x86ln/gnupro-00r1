@@ -1,20 +1,10 @@
-/* regexp.h
-
-   Copyright 1996, 2001 Red Hat, Inc.
-
-This file is part of Cygwin.
-
-This software is a copyrighted work licensed under the terms of the
-Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
-details. */
-
 /*
  * Definitions etc. for regexp(3) routines.
  *
  * Caveat:  this is V8 regexp(3) [actually, a reimplementation thereof],
  * not the System V one.
  *
- *	$Id: regexp.h,v 1.2.6.1 2003/02/04 03:02:12 release Exp $
+ *	$Id: regexp.h,v 1.2 2000/06/22 19:09:49 cgf Exp $
  */
 
 #define NSUBEXP  10

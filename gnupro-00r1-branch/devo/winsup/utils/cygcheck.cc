@@ -1,6 +1,6 @@
 /* cygcheck.cc
 
-   Copyright 1998, 1999, 2000, 2001 Red Hat, Inc.
+   Copyright 1998 Cygnus Solutions.
 
    This file is part of Cygwin.
 
@@ -12,18 +12,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
-#include "cygwin/include/sys/cygwin.h"
-#include "cygwin/include/mntent.h"
-#include "cygwin/include/getopt.h"
-#include "time.h"
-#include "ctype.h"
+#include <sys/cygwin.h>
+#include <mntent.h>
+#include <time.h>
 
 int verbose = 0;
 int registry = 0;
 int sysinfo = 0;
 int givehelp = 0;
-int keycheck = 0;
-int check_setup = 0;
 
 #ifdef __GNUC__
 typedef long long longlong;
@@ -31,9 +27,8 @@ typedef long long longlong;
 typedef __int64 longlong;
 #endif
 
-void dump_setup (int, char **, bool);
-
-const char *known_env_vars[] = {
+const char *known_env_vars[] =
+{
   "c_include_path",
   "compiler_path",
   "cxx_include_path",
@@ -58,38 +53,25 @@ const char *known_env_vars[] = {
   0
 };
 
-struct
-{
+struct {
   const char *name;
   int missing_is_good;
-}
-common_apps[] =
-{
-  {"bash", 0},
-  {"cat", 0},
-  {"cpp", 1},
-  {"find", 0},
-  {"gcc", 0},
-  {"gdb", 0},
-  {"ld", 0},
-  {"ls", 0},
-  {"make", 0},
-  {"sh", 0},
-  {0, 0}
+} common_apps[] = {
+  { "bash", 0 },
+  { "cat", 0 },
+  { "cpp", 1 },
+  { "find", 0 },
+  { "gcc", 0 },
+  { "gdb", 0 },
+  { "ld", 0 },
+  { "ls", 0 },
+  { "make", 0 },
+  { "sh", 0 },
+  { 0, 0 }
 };
 
 int num_paths = 0, max_paths = 0;
 char **paths = 0;
-
-/*
- * keyeprint() is used to report failure modes
- */
-int
-keyeprint (const char *name)
-{
-  fprintf (stderr, "cygcheck: %s failed: %lu\n", name, GetLastError ());
-  return 1;
-}
 
 void
 add_path (char *s, int maxlen)
@@ -103,11 +85,6 @@ add_path (char *s, int maxlen)
 	paths = (char **) malloc (max_paths * sizeof (char *));
     }
   paths[num_paths] = (char *) malloc (maxlen + 1);
-  if (paths[num_paths] == NULL)
-    {
-      keyeprint ("add_path: malloc()");
-      return;
-    }
   memcpy (paths[num_paths], s, maxlen);
   paths[num_paths][maxlen] = 0;
   char *e = paths[num_paths] + strlen (paths[num_paths]);
@@ -123,12 +100,10 @@ void
 init_paths ()
 {
   char tmp[4000], *sl;
-  add_path ((char *) ".", 1);	/* to be replaced later */
-  add_path ((char *) ".", 1);	/* the current directory */
-  if (GetSystemDirectory (tmp, 4000))
-    add_path (tmp, strlen (tmp));
-  else
-    keyeprint ("init_paths: GetSystemDirectory()");
+  add_path ((char *) ".", 1);		/* to be replaced later */
+  add_path ((char *) ".", 1);		/* the current directory */
+  GetSystemDirectory (tmp, 4000);
+  add_path (tmp, strlen (tmp));
   sl = strrchr (tmp, '\\');
   if (sl)
     {
@@ -138,14 +113,18 @@ init_paths ()
   GetWindowsDirectory (tmp, 4000);
   add_path (tmp, strlen (tmp));
 
-  char *wpath = getenv ("PATH");
-  if (wpath)
+  char *path = getenv ("PATH");
+  if (path)
     {
-      char *b, *e;
+      char wpath[4000];
+      cygwin_posix_to_win32_path_list (path, wpath);
+      char *b, *e, sep = ':';
+      if (strchr (wpath, ';'))
+	sep = ';';
       b = wpath;
       while (1)
 	{
-	  for (e = b; *e && *e != ';'; e++);
+	  for (e = b; *e && *e != sep; e++);
 	  add_path (b, e - b);
 	  if (!*e)
 	    break;
@@ -163,23 +142,11 @@ find_on_path (char *file, char *default_extension,
   static char rv[4000];
   char tmp[4000], *ptr = rv;
 
-  if (file == NULL)
-    {
-      keyeprint ("find_on_path: NULL pointer for file");
-      return 0;
-    }
-
-  if (default_extension == NULL)
-    {
-      keyeprint ("find_on_path: NULL pointer for default_extension");
-      return 0;
-    }
-
   if (strchr (file, ':') || strchr (file, '\\') || strchr (file, '/'))
     return file;
 
   if (strchr (file, '.'))
-    default_extension = (char *) "";
+    default_extension = (char *)"";
 
   for (int i = 0; i < num_paths; i++)
     {
@@ -188,7 +155,7 @@ find_on_path (char *file, char *default_extension,
       if (i == 0 || !search_sysdirs || strcasecmp (paths[i], paths[0]))
 	{
 	  sprintf (ptr, "%s\\%s%s", paths[i], file, default_extension);
-	  if (GetFileAttributes (ptr) != (DWORD) - 1)
+	  if (GetFileAttributes (ptr) != (DWORD) -1)
 	    {
 	      if (showall)
 		printf ("Found: %s\n", ptr);
@@ -224,7 +191,7 @@ already_did (char *file)
   for (d = did; d; d = d->next)
     if (strcasecmp (d->file, file) == 0)
       return d;
-  d = (Did *) malloc (sizeof (Did));
+  d = new Did;
   d->file = strdup (file);
   d->next = did;
   d->state = DID_NEW;
@@ -237,14 +204,8 @@ get_word (HANDLE fh, int offset)
 {
   short rv;
   unsigned r;
-
-  if (SetFilePointer (fh, offset, 0, FILE_BEGIN) == INVALID_SET_FILE_POINTER
-      && GetLastError () != NO_ERROR)
-    keyeprint ("get_word: SetFilePointer()");
-
-  if (!ReadFile (fh, &rv, 2, (DWORD *) & r, 0))
-    keyeprint ("get_word: Readfile()");
-
+  SetFilePointer (fh, offset, 0, FILE_BEGIN);
+  ReadFile (fh, &rv, 2, (DWORD *) &r, 0);
   return rv;
 }
 
@@ -253,14 +214,8 @@ get_dword (HANDLE fh, int offset)
 {
   int rv;
   unsigned r;
-
-  if (SetFilePointer (fh, offset, 0, FILE_BEGIN) == INVALID_SET_FILE_POINTER
-      && GetLastError () != NO_ERROR)
-    keyeprint ("get_word: SetFilePointer()");
-
-  if (!ReadFile (fh, &rv, 4, (DWORD *) & r, 0))
-    keyeprint ("get_dword: Readfile()");
-
+  SetFilePointer (fh, offset, 0, FILE_BEGIN);
+  ReadFile (fh, &rv, 4, (DWORD *) &r, 0);
   return rv;
 }
 
@@ -277,13 +232,6 @@ int
 rva_to_offset (int rva, char *sections, int nsections, int *sz)
 {
   int i;
-
-  if (sections == NULL)
-    {
-      keyeprint ("rva_to_offset: NULL passed for sections");
-      return 0;
-    }
-
   for (i = 0; i < nsections; i++)
     {
       Section *s = (Section *) (sections + i * 40);
@@ -313,13 +261,13 @@ struct ExpDirectory
 };
 
 struct ImpDirectory
-{
-  unsigned characteristics;
-  unsigned timestamp;
-  unsigned forwarder_chain;
-  unsigned name_rva;
-  unsigned iat_rva;
-};
+  {
+    unsigned characteristics;
+    unsigned timestamp;
+    unsigned forwarder_chain;
+    unsigned name_rva;
+    unsigned iat_rva;
+  };
 
 
 void track_down (char *file, char *suffix, int lvl);
@@ -328,7 +276,8 @@ void track_down (char *file, char *suffix, int lvl);
 static void
 cygwin_info (HANDLE h)
 {
-  char *buf, *bufend, *buf_start = NULL;
+  char *buf, *bufend;
+  char *major, *minor;
   const char *hello = "    Cygwin DLL version info:\n";
   DWORD size = GetFileSize (h, NULL);
   DWORD n;
@@ -336,67 +285,32 @@ cygwin_info (HANDLE h)
   if (size == 0xffffffff)
     return;
 
-  buf_start = buf = (char *) calloc (1, size + 1);
-  if (buf == NULL)
-    {
-      keyeprint ("cygwin_info: malloc()");
-      return;
-    }
+  buf = (char *) malloc (size);
+  if (!buf)
+    return;
 
   (void) SetFilePointer (h, 0, NULL, FILE_BEGIN);
   if (!ReadFile (h, buf, size, &n, NULL))
-    {
-      free (buf_start);
-      return;
-    }
+    return;
 
-  static char dummy[] = "\0\0\0\0\0\0\0";
-  char *dll_major = dummy;
   bufend = buf + size;
+  major = minor = NULL;
   while (buf < bufend)
     if ((buf = (char *) memchr (buf, '%', bufend - buf)) == NULL)
-      break;
+	break;
     else if (strncmp ("%%% Cygwin ", buf, CYGPREFIX) != 0)
-      buf++;
+	buf++;
     else
       {
 	char *p = strchr (buf += CYGPREFIX, '\n');
-	if (!p)
-	  break;
-	if (strncasecmp (buf, "dll major:", 10) == 0)
-	  {
-	    dll_major = buf + 11;
-	    continue;
-	  }
-	char *s, pbuf[80];
-	int len;
-	len = 1 + p - buf;
-	if (strncasecmp (buf, "dll minor:", 10) != 0)
-	  s = buf;
-	else
-	  {
-	    char c = dll_major[1];
-	    dll_major[1] = '\0';
-	    int maj = atoi (dll_major);
-	    dll_major[1] = c;
-	    int min = atoi (dll_major + 1);
-	    sprintf (pbuf, "DLL version: %d.%d.%.*s", maj, min, len - 11, buf + 11);
-	    len = strlen (s = pbuf);
-	  }
-	if (strncmp (s, "dll", 3) == 0)
-	  memcpy (s, "DLL", 3);
-	else if (strncmp (s, "api", 3) == 0)
-	  memcpy (s, "API", 3);
-	else if (islower (*s))
-	  *s = toupper (*s);
-	fprintf (stdout, "%s        %.*s", hello, len, s);
+	fputs (hello, stdout);
+	fputs ("        ", stdout);
+	fwrite (buf, 1 + p - buf, 1, stdout);
 	hello = "";
       }
 
   if (!*hello)
     puts ("");
-
-  free (buf_start);
   return;
 }
 
@@ -408,26 +322,13 @@ dll_info (const char *path, HANDLE fh, int lvl, int recurse)
   int pe_header_offset = get_dword (fh, 0x3c);
   int opthdr_ofs = pe_header_offset + 4 + 20;
   unsigned short v[6];
-
-  if (path == NULL)
-    {
-      keyeprint ("dll_info: NULL passed for path");
-      return;
-    }
-
-  if (SetFilePointer (fh, opthdr_ofs + 40, 0, FILE_BEGIN) == INVALID_SET_FILE_POINTER
-      && GetLastError () != NO_ERROR)
-    keyeprint ("dll_info: SetFilePointer()");
-
-  if (!ReadFile (fh, &v, sizeof (v), &junk, 0))
-    keyeprint ("dll_info: Readfile()");
-
+  SetFilePointer (fh, opthdr_ofs + 40, 0, FILE_BEGIN);
+  ReadFile (fh, &v, sizeof (v), &junk, 0);
   if (verbose)
     printf (" - os=%d.%d img=%d.%d sys=%d.%d\n",
 	    v[0], v[1], v[2], v[3], v[4], v[5]);
   else
     printf ("\n");
-
   int num_entries = get_dword (fh, opthdr_ofs + 92);
   int export_rva = get_dword (fh, opthdr_ofs + 96);
   int export_size = get_dword (fh, opthdr_ofs + 100);
@@ -436,32 +337,19 @@ dll_info (const char *path, HANDLE fh, int lvl, int recurse)
 
   int nsections = get_word (fh, pe_header_offset + 4 + 2);
   char *sections = (char *) malloc (nsections * 40);
-
-  if (SetFilePointer (fh, pe_header_offset + 4 + 20 +
-		      get_word (fh, pe_header_offset + 4 + 16), 0,
-		      FILE_BEGIN) == INVALID_SET_FILE_POINTER
-      && GetLastError () != NO_ERROR)
-    keyeprint ("dll_info: SetFilePointer()");
-
-  if (!ReadFile (fh, sections, nsections * 40, &junk, 0))
-    keyeprint ("dll_info: Readfile()");
+  SetFilePointer (fh, pe_header_offset + 4 + 20 + get_word (fh, pe_header_offset + 4 + 16),
+		  0, FILE_BEGIN);
+  ReadFile (fh, sections, nsections * 40, &junk, 0);
 
   if (verbose && num_entries >= 1 && export_size > 0)
     {
       int expsz;
       int expbase = rva_to_offset (export_rva, sections, nsections, &expsz);
-
       if (expbase)
 	{
-	  if (SetFilePointer (fh, expbase, 0, FILE_BEGIN) == INVALID_SET_FILE_POINTER
-	      && GetLastError () != NO_ERROR)
-	    keyeprint ("dll_info: SetFilePointer()");
-
+	  SetFilePointer (fh, expbase, 0, FILE_BEGIN);
 	  unsigned char *exp = (unsigned char *) malloc (expsz);
-
-	  if (!ReadFile (fh, exp, expsz, &junk, 0))
-	    keyeprint ("dll_info: Readfile()");
-
+	  ReadFile (fh, exp, expsz, &junk, 0);
 	  ExpDirectory *ed = (ExpDirectory *) exp;
 	  int ofs = ed->name_rva - export_rva;
 	  struct tm *tm = localtime ((const time_t *) &(ed->timestamp));
@@ -484,20 +372,9 @@ dll_info (const char *path, HANDLE fh, int lvl, int recurse)
       int impbase = rva_to_offset (import_rva, sections, nsections, &impsz);
       if (impbase)
 	{
-	  if (SetFilePointer (fh, impbase, 0, FILE_BEGIN) == INVALID_SET_FILE_POINTER
-	      && GetLastError () != NO_ERROR)
-	    keyeprint ("dll_info: SetFilePointer()");
-
+	  SetFilePointer (fh, impbase, 0, FILE_BEGIN);
 	  unsigned char *imp = (unsigned char *) malloc (impsz);
-	  if (imp == NULL)
-	    {
-	      keyeprint ("dll_info: malloc()");
-	      return;
-	    }
-
-	  if (!ReadFile (fh, imp, impsz, &junk, 0))
-	    keyeprint ("dll_info: Readfile()");
-
+	  ReadFile (fh, imp, impsz, &junk, 0);
 	  ImpDirectory *id = (ImpDirectory *) imp;
 	  for (i = 0; id[i].name_rva; i++)
 	    {
@@ -514,18 +391,6 @@ dll_info (const char *path, HANDLE fh, int lvl, int recurse)
 void
 track_down (char *file, char *suffix, int lvl)
 {
-  if (file == NULL)
-    {
-      keyeprint ("track_down: malloc()");
-      return;
-    }
-
-  if (suffix == NULL)
-    {
-      keyeprint ("track_down: malloc()");
-      return;
-    }
-
   char *path = find_on_path (file, suffix, 0, 1);
   if (!path)
     {
@@ -556,8 +421,6 @@ track_down (char *file, char *suffix, int lvl)
 	  printf (" (already done)\n");
 	}
       return;
-    default:
-      break;
     }
 
   if (lvl)
@@ -571,9 +434,8 @@ track_down (char *file, char *suffix, int lvl)
 
   printf ("%s", path);
 
-  HANDLE fh =
-    CreateFile (path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
-		NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+  HANDLE fh = CreateFile (path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+			  NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
   if (fh == INVALID_HANDLE_VALUE)
     {
       printf (" - Cannot open\n");
@@ -584,8 +446,7 @@ track_down (char *file, char *suffix, int lvl)
 
   dll_info (path, fh, lvl, 1);
   d->state = DID_INACTIVE;
-  if (!CloseHandle (fh))
-    keyeprint ("track_down: CloseHandle()");
+  CloseHandle (fh);
 }
 
 void
@@ -594,20 +455,16 @@ ls (char *f)
   HANDLE h = CreateFile (f, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
 			 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
   BY_HANDLE_FILE_INFORMATION info;
-
-  if (!GetFileInformationByHandle (h, &info))
-    keyeprint ("ls: GetFileInformationByHandle()");
-
+  GetFileInformationByHandle (h, &info);
   SYSTEMTIME systime;
-
-  if (!FileTimeToSystemTime (&info.ftLastWriteTime, &systime))
-    keyeprint ("ls: FileTimeToSystemTime()");
+  FileTimeToSystemTime (&info.ftLastWriteTime, &systime);
   printf ("%5dk %04d/%02d/%02d %s",
 	  (((int) info.nFileSizeLow) + 512) / 1024,
-	  systime.wYear, systime.wMonth, systime.wDay, f);
+	  systime.wYear, systime.wMonth, systime.wDay,
+	  f);
   dll_info (f, h, 16, 0);
-  if (!CloseHandle (h))
-    keyeprint ("ls: CloseHandle()");
+  CloseHandle (h);
+
 }
 
 void
@@ -639,11 +496,11 @@ cygcheck (char *app)
 extern char **environ;
 
 struct RegInfo
-{
-  RegInfo *prev;
-  char *name;
-  HKEY key;
-};
+  {
+    RegInfo *prev;
+    char *name;
+    HKEY key;
+  };
 
 void
 show_reg (RegInfo * ri, int nest)
@@ -679,7 +536,8 @@ scan_registry (RegInfo * prev, HKEY hKey, char *name, int cygnus)
 #if 0
       char tmp[400];
       FormatMessage (FORMAT_MESSAGE_FROM_SYSTEM, 0, GetLastError (),
-		     MAKELANGID (LANG_NEUTRAL, SUBLANG_DEFAULT), tmp, 400, 0);
+		     MAKELANGID (LANG_NEUTRAL, SUBLANG_DEFAULT), tmp,
+		     400, 0);
       printf ("RegQueryInfoKey: %s\n", tmp);
 #endif
       return;
@@ -688,20 +546,8 @@ scan_registry (RegInfo * prev, HKEY hKey, char *name, int cygnus)
   if (cygnus)
     {
       show_reg (&ri, 0);
-
       char *value_name = (char *) malloc (max_value_len + 1);
-      if (value_name == NULL)
-	{
-	  keyeprint ("scan_registry: malloc()");
-	  return;
-	}
-
       char *value_data = (char *) malloc (max_valdata_len + 1);
-      if (value_data == NULL)
-	{
-	  keyeprint ("scan_registry: malloc()");
-	  return;
-	}
 
       for (i = 0; i < num_values; i++)
 	{
@@ -726,6 +572,16 @@ scan_registry (RegInfo * prev, HKEY hKey, char *name, int cygnus)
 		break;
 	      }
 	  }
+#if 0
+        else
+          {
+	    char tmp[400];
+	    FormatMessage (FORMAT_MESSAGE_FROM_SYSTEM, 0, GetLastError (),
+			   MAKELANGID (LANG_NEUTRAL, SUBLANG_DEFAULT), tmp,
+			   400, 0);
+	    printf ("RegEnumValue: %s\n", tmp);
+	  }
+#endif
 	}
       free (value_name);
       free (value_data);
@@ -734,16 +590,14 @@ scan_registry (RegInfo * prev, HKEY hKey, char *name, int cygnus)
   char *subkey_name = (char *) malloc (max_subkey_len + 1);
   for (i = 0; i < num_subkeys; i++)
     {
-      if (RegEnumKey (hKey, i, subkey_name, max_subkey_len + 1) ==
-	  ERROR_SUCCESS)
+      if (RegEnumKey (hKey, i, subkey_name, max_subkey_len + 1) == ERROR_SUCCESS)
 	{
 	  HKEY sKey;
-	  if (RegOpenKeyEx (hKey, subkey_name, 0, KEY_READ, &sKey)
+	  if (RegOpenKeyEx (hKey, subkey_name, 0, KEY_ALL_ACCESS, &sKey)
 	      == ERROR_SUCCESS)
 	    {
 	      scan_registry (&ri, sKey, subkey_name, cygnus);
-	      if (RegCloseKey (sKey) != ERROR_SUCCESS)
-		keyeprint ("scan_registry: RegCloseKey()");
+	      RegCloseKey (sKey);
 	    }
 	}
     }
@@ -758,100 +612,43 @@ dump_sysinfo ()
   time_t now;
   char *found_cygwin_dll;
 
-  printf ("\nCygwin Win95/NT Configuration Diagnostics\n");
+  printf ("\nCygnus Win95/NT Configuration Diagnostics\n");
   time (&now);
   printf ("Current System Time: %s\n", ctime (&now));
 
   OSVERSIONINFO osversion;
   osversion.dwOSVersionInfoSize = sizeof (osversion);
-  if (!GetVersionEx (&osversion))
-    keyeprint ("dump_sysinfo: GetVersionEx()");
+  GetVersionEx (&osversion);
   char *osname = (char *) "unknown OS";
   switch (osversion.dwPlatformId)
     {
     case VER_PLATFORM_WIN32s:
-      osname = (char *) "32s";
+      osname = (char *) "win32s";
       break;
     case VER_PLATFORM_WIN32_WINDOWS:
       switch (osversion.dwMinorVersion)
 	{
 	case 0:
-	  if (strchr(osversion.szCSDVersion, 'C'))
-	    osname = (char *) "95 OSR2";
-	  else
-	    osname = (char *) "95";
+	  osname = (char *) "Win95";
 	  break;
-	case 10:
-	  if (strchr(osversion.szCSDVersion, 'A'))
-	    osname = (char *) "98 SE";
-	  else
-	    osname = (char *) "98";
-	  break;
-	case 90:
-	  osname = (char *) "ME";
+	case 1:
+	  osname = (char *) "Win98";
 	  break;
 	default:
-	  osname = (char *) "9X";
+	  osname = (char *) "Win9X";
 	  break;
 	}
       break;
     case VER_PLATFORM_WIN32_NT:
-      if (osversion.dwMajorVersion == 5)
-	{
-	  BOOL more_info = FALSE;
-	  OSVERSIONINFOEX osversionex;
-	  osversionex.dwOSVersionInfoSize = sizeof (osversionex);
-	  if (GetVersionEx ((OSVERSIONINFO *)&osversionex))
-	    more_info = TRUE;
-	  if (osversion.dwMinorVersion == 0)
-	    {
-	      if (!more_info)
-		osname = (char *) "2000";
-	      else if (osversionex.wProductType == VER_NT_SERVER
-		       || osversionex.wProductType == VER_NT_DOMAIN_CONTROLLER)
-	        {
-		  if (osversionex.wSuiteMask & VER_SUITE_DATACENTER)
-		    osname = (char *) "2000 Datacenter Server";
-		  else if (osversionex.wSuiteMask & VER_SUITE_ENTERPRISE)
-		    osname = (char *) "2000 Advanced Server";
-		  else
-		    osname = (char *) "2000 Server";
-	        }
-	      else
-	        osname = (char *) "2000 Professional";
-	    }
-	  else
-	    {
-	      if (!more_info)
-		osname = (char *) "XP";
-	      else if (osversionex.wProductType == VER_NT_SERVER
-		       || osversionex.wProductType == VER_NT_DOMAIN_CONTROLLER)
-	        {
-		  if (osversionex.wSuiteMask & VER_SUITE_ENTERPRISE)
-		    osname = (char *) ".NET Enterprise Server";
-		  else
-		    osname = (char *) ".NET Server";
-		}
-	      else if (osversionex.wSuiteMask & VER_SUITE_PERSONAL)
-	        osname = (char *) "XP Home Edition";
-	      else
-	        osname = (char *) "XP Professional";
-		
-	    }
-        }
-      else
-	osname = (char *) "NT";
+      osname = (char *) "WinNT";
       break;
     default:
-      osname = (char *) "??";
+      osname = (char *) "uknown-os";
       break;
     }
-  printf ("Windows %s Ver %lu.%lu Build %lu %s\n\n", osname,
-	  osversion.dwMajorVersion, osversion.dwMinorVersion,
-	  osversion.dwPlatformId == VER_PLATFORM_WIN32_NT ?
-	    osversion.dwBuildNumber : (osversion.dwBuildNumber & 0xffff),
-	  osversion.dwPlatformId == VER_PLATFORM_WIN32_NT ?
-	    osversion.szCSDVersion : "");
+  printf ("%s Ver %d.%d build %d %s\n\n", osname,
+	  (int) osversion.dwMajorVersion, (int) osversion.dwMinorVersion,
+	  (int) osversion.dwBuildNumber, osversion.szCSDVersion);
 
   printf ("Path:");
   char *s = getenv ("PATH"), *e;
@@ -867,10 +664,8 @@ dump_sysinfo ()
       s = e + 1;
     }
 
-  if (!GetSystemDirectory (tmp, 4000))
-    keyeprint ("dump_sysinfo: GetSystemDirectory()");
+  GetSystemDirectory (tmp, 4000);
   printf ("\nSysDir: %s\n", tmp);
-
   GetWindowsDirectory (tmp, 4000);
   printf ("WinDir: %s\n\n", tmp);
 
@@ -949,14 +744,13 @@ dump_sysinfo ()
       printf ("Listing available drives...\n");
       printf ("Drv Type        Size   Free Flags              Name\n");
     }
-  int prev_mode =
-    SetErrorMode (SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
+  int prev_mode = SetErrorMode (SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
   int drivemask = GetLogicalDrives ();
 
   HINSTANCE k32 = LoadLibrary ("kernel32.dll");
-  BOOL (WINAPI * gdfse) (LPCSTR, long long *, long long *, long long *) =
+  BOOL (WINAPI *gdfse) (LPCSTR, long long *, long long *, long long *) =
     (BOOL (WINAPI *) (LPCSTR, long long *, long long *, long long *))
-    GetProcAddress (k32, "GetDiskFreeSpaceExA");
+      GetProcAddress (k32, "GetDiskFreeSpaceExA");
 
   for (i = 0; i < 26; i++)
     {
@@ -966,13 +760,8 @@ dump_sysinfo ()
       DWORD serno = 0, maxnamelen = 0, flags = 0;
       name[0] = name[0] = fsname[0] = 0;
       sprintf (drive, "%c:\\", i + 'a');
-      /* Report all errors, except if the Volume is ERROR_NOT_READY. 
-         ERROR_NOT_READY is returned when removeable media drives are empty
-	 (CD, floppy, etc.) */
-      if (!GetVolumeInformation (drive, name, sizeof (name), &serno, &maxnamelen, &flags,
-				 fsname, sizeof (fsname))
-	  && GetLastError () != ERROR_NOT_READY)
-	keyeprint ("dump_sysinfo: GetVolumeInformation()");
+      GetVolumeInformation (drive, name, sizeof (name), &serno, &maxnamelen,
+			    &flags, fsname, sizeof (fsname));
 
       int dtype = GetDriveType (drive);
       char drive_type[4] = "unk";
@@ -993,15 +782,14 @@ dump_sysinfo ()
 	case DRIVE_RAMDISK:
 	  strcpy (drive_type, "ram");
 	  break;
-	default:
-	  strcpy (drive_type, "unk");
 	}
 
       long capacity_mb = -1;
       int percent_full = -1;
 
       long long free_me = 0ULL, free_bytes = 0ULL, total_bytes = 1ULL;
-      if (gdfse != NULL && gdfse (drive, &free_me, &total_bytes, &free_bytes))
+      if (gdfse != NULL
+	  && gdfse (drive, & free_me, & total_bytes, & free_bytes))
 	{
 	  capacity_mb = total_bytes / (1024L * 1024L);
 	  percent_full = 100 - (int) ((100.0 * free_me) / total_bytes);
@@ -1038,62 +826,52 @@ dump_sysinfo ()
 	      name);
     }
 
-  if (!FreeLibrary (k32))
-    keyeprint ("dump_sysinfo: FreeLibrary()");
+  FreeLibrary (k32);
   SetErrorMode (prev_mode);
   if (givehelp)
     {
       printf ("fd=floppy, hd=hard drive, cd=CD-ROM, net=Network Share\n");
       printf ("CP=Case Preserving, CS=Case Sensitive, UN=Unicode\n");
-      printf
-	("PA=Persistent ACLS, FC=File Compression, VC=Volume Compression\n");
+      printf ("PA=Persistent ACLS, FC=File Compression, VC=Volume Compression\n");
     }
   printf ("\n");
 
-  unsigned ml_fsname = 4, ml_dir = 7, ml_type = 6;
-
-  struct mntent *mnt;
-  setmntent (0, 0);
-  while ((mnt = getmntent (0)))
-    {
-      unsigned n = (int) strlen (mnt->mnt_fsname);
-      if (ml_fsname < n)
-	ml_fsname = n;
-      n = (int) strlen (mnt->mnt_dir);
-      if (ml_dir < n)
-	ml_dir = n;
-    }
+  unsigned int ml_fsname = 4, ml_dir = 7, ml_type = 6;
 
   if (givehelp)
     {
-      printf
-	("Mount entries: these map POSIX directories to your NT drives.\n");
-      printf ("%-*s  %-*s  %-*s  %s\n", ml_fsname, "-NT-", ml_dir, "-POSIX-",
+      printf ("Mount entries: these map POSIX directories to your NT drives.\n");
+      printf ("%-*s  %-*s  %-*s  %s\n",
+	      ml_fsname, "-NT-",
+	      ml_dir, "-POSIX-",
 	      ml_type, "-Type-", "-Flags-");
     }
 
+  struct mntent *mnt;
   setmntent (0, 0);
+
   while ((mnt = getmntent (0)))
     {
       printf ("%-*s  %-*s  %-*s  %s\n",
 	      ml_fsname, mnt->mnt_fsname,
-	      ml_dir, mnt->mnt_dir, ml_type, mnt->mnt_type, mnt->mnt_opts);
+	      ml_dir, mnt->mnt_dir,
+	      ml_type, mnt->mnt_type,
+	      mnt->mnt_opts);
     }
   printf ("\n");
 
   add_path ((char *) "\\bin", 4);	/* just in case */
 
   if (givehelp)
-    printf
-      ("Looking to see where common programs can be found, if at all...\n");
+    printf ("Looking to see where common programs can be found, if at all...\n");
   for (i = 0; common_apps[i].name; i++)
     if (!find_on_path ((char *) common_apps[i].name, (char *) ".exe", 1, 0))
-      {
-	if (common_apps[i].missing_is_good)
-	  printf ("Not Found: %s (good!)\n", common_apps[i].name);
-	else
-	  printf ("Not Found: %s\n", common_apps[i].name);
-      }
+    {
+      if (common_apps[i].missing_is_good)
+        printf ("Not Found: %s (good!)\n", common_apps[i].name);
+      else
+        printf ("Not Found: %s\n", common_apps[i].name);
+    }
   printf ("\n");
 
   if (givehelp)
@@ -1131,172 +909,51 @@ dump_sysinfo ()
     }
 }
 
-int
-check_keys ()
-{
-  HANDLE h = CreateFileA ("CONIN$", GENERIC_READ | GENERIC_WRITE,
-			  FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
-			  OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-
-  if (h == INVALID_HANDLE_VALUE || h == NULL)
-    return (keyeprint ("check_key: Opening CONIN$"));
-
-  DWORD mode;
-
-  if (!GetConsoleMode (h, &mode))
-    keyeprint ("check_keys: GetConsoleMode()");
-  else
-    {
-      mode &= ~ENABLE_PROCESSED_INPUT;
-      if (!SetConsoleMode (h, mode))
-	keyeprint ("check_keys: GetConsoleMode()");
-    }
-
-  fputs ("\nThis key check works only in a console window,", stderr);
-  fputs (" _NOT_ in a terminal session!\n", stderr);
-  fputs ("Abort with Ctrl+C if in a terminal session.\n\n", stderr);
-  fputs ("Press `q' to exit.\n", stderr);
-
-  INPUT_RECORD in, prev_in;
-
-  // Drop first <RETURN> key
-  ReadConsoleInput (h, &in, 1, &mode);
-
-  memset (&in, 0, sizeof in);
-
-  do
-    {
-      prev_in = in;
-      if (!ReadConsoleInput (h, &in, 1, &mode))
-	keyeprint ("ReadConsoleInput");
-
-      if (!memcmp (&in, &prev_in, sizeof in))
-	continue;
-
-      switch (in.EventType)
-	{
-	case KEY_EVENT:
-	  printf ("%s %ux VK: 0x%02x VS: 0x%02x A: 0x%02x CTRL: ",
-		  in.Event.KeyEvent.bKeyDown ? "Pressed " : "Released",
-		  in.Event.KeyEvent.wRepeatCount,
-		  in.Event.KeyEvent.wVirtualKeyCode,
-		  in.Event.KeyEvent.wVirtualScanCode,
-		  (unsigned char) in.Event.KeyEvent.uChar.AsciiChar);
-	  fputs (in.Event.KeyEvent.dwControlKeyState & CAPSLOCK_ON ?
-		 "CL " : "-- ", stdout);
-	  fputs (in.Event.KeyEvent.dwControlKeyState & ENHANCED_KEY ?
-		 "EK " : "-- ", stdout);
-	  fputs (in.Event.KeyEvent.dwControlKeyState & LEFT_ALT_PRESSED ?
-		 "LA " : "-- ", stdout);
-	  fputs (in.Event.KeyEvent.dwControlKeyState & LEFT_CTRL_PRESSED ?
-		 "LC " : "-- ", stdout);
-	  fputs (in.Event.KeyEvent.dwControlKeyState & NUMLOCK_ON ?
-		 "NL " : "-- ", stdout);
-	  fputs (in.Event.KeyEvent.dwControlKeyState & RIGHT_ALT_PRESSED ?
-		 "RA " : "-- ", stdout);
-	  fputs (in.Event.KeyEvent.dwControlKeyState & RIGHT_CTRL_PRESSED ?
-		 "RC " : "-- ", stdout);
-	  fputs (in.Event.KeyEvent.dwControlKeyState & SCROLLLOCK_ON ?
-		 "SL " : "-- ", stdout);
-	  fputs (in.Event.KeyEvent.dwControlKeyState & SHIFT_PRESSED ?
-		 "SH " : "-- ", stdout);
-	  fputc ('\n', stdout);
-	  break;
-
-	default:
-	  break;
-	}
-    }
-  while (in.EventType != KEY_EVENT ||
-	 in.Event.KeyEvent.bKeyDown != FALSE ||
-	 in.Event.KeyEvent.uChar.AsciiChar != 'q');
-
-  CloseHandle (h);
-  return 0;
-}
-
 void
 usage ()
 {
-  fprintf (stderr, "Usage: cygcheck [OPTIONS] [program ...]\n");
-  fprintf (stderr, "  -c, --check-setup = check packages installed via setup.exe\n");
-  fprintf (stderr, "  -s, --sysinfo     = system information (not with -k)\n");
-  fprintf (stderr, "  -v, --verbose     = verbose output (indented) (for -s or programs)\n");
-  fprintf (stderr, "  -r, --registry    = registry search (requires -s)\n");
-  fprintf (stderr, "  -k, --keycheck    = perform a keyboard check session (not with -s)\n");
-  fprintf (stderr, "  -h, --help        = give help about the info (not with -c)\n");
-  fprintf (stderr, "You must at least give either -s or -k or a program name\n");
+  fprintf (stderr, "Usage: cygcheck [-s] [-v] [-r] [-h] [program ...]\n");
+  fprintf (stderr, "  -s = system information\n");
+  fprintf (stderr, "  -v = verbose output (indented) (for -s or programs)\n");
+  fprintf (stderr, "  -r = registry search (requires -s)\n");
+  fprintf (stderr, "  -h = give help about the info\n");
+  fprintf (stderr, "You must at least give either -s or a program name\n");
   exit (1);
 }
-
-struct option longopts[] = {
-  {"check-setup", no_argument, NULL, 'c'},
-  {"sysinfo", no_argument, NULL, 's'},
-  {"registry", no_argument, NULL, 'r'},
-  {"verbose", no_argument, NULL, 'v'},
-  {"keycheck", no_argument, NULL, 'k'},
-  {"help", no_argument, NULL, 'h'},
-  {0, no_argument, NULL, 0}
-};
-
-char opts[] = "srvkhc";
 
 int
 main (int argc, char **argv)
 {
   int i;
-
-  while ((i = getopt_long (argc, argv, opts, longopts, NULL)) != EOF)
-    switch (i)
-      {
-      case 's':
-	sysinfo = 1;
-	break;
-      case 'c':
-	check_setup = 1;
-	break;
-      case 'r':
-	registry = 1;
-	break;
-      case 'v':
+  while (argc > 1 && argv[1][0] == '-')
+    {
+      if (strcmp (argv[1], "-v") == 0)
 	verbose = 1;
-	break;
-      case 'k':
-	keycheck = 1;
-	break;
-      case 'h':
+      if (strcmp (argv[1], "-r") == 0)
+	registry = 1;
+      if (strcmp (argv[1], "-s") == 0)
+	sysinfo = 1;
+      if (strcmp (argv[1], "-h") == 0)
 	givehelp = 1;
-	break;
-      default:
-	usage ();
-       /*NOTREACHED*/}
-  argc -= optind;
-  argv += optind;
+      argc--;
+      argv++;
+    }
 
-  if (argc == 0 && !sysinfo && !keycheck && !check_setup)
+  if (argc == 1 && !sysinfo)
     usage ();
-
-  if ((check_setup || sysinfo) && keycheck)
-    usage ();
-
-  if (keycheck)
-    return check_keys ();
 
   init_paths ();
 
-  /* FIXME: Add help for check_setup */
-  if (argc >= 1 && givehelp && !check_setup)
+  if (argc > 1 && givehelp)
     {
-      if (argc == 1)
+      if (argc == 2)
 	{
-	  printf
-	    ("Here is where the OS will find your program, and which dlls\n");
+	  printf ("Here is where the OS will find your program, and which dlls\n");
 	  printf ("will be used for it.  Use -v to see DLL version info\n");
 	}
       else
 	{
-	  printf
-	    ("Here is where the OS will find your programs, and which dlls\n");
+	  printf ("Here is where the OS will find your programs, and which dlls\n");
 	  printf ("will be used for them.  Use -v to see DLL version info\n");
 	}
 
@@ -1304,31 +961,17 @@ main (int argc, char **argv)
 	printf ("\n");
     }
 
-  if (check_setup)
+  for (i = 1; i < argc; i++)
     {
-      dump_setup (verbose, argv, true);
-      puts ("");
+      cygcheck (argv[i]);
+      printf ("\n");
     }
-  else
-    for (i = 0; i < argc; i++)
-      {
-	cygcheck (argv[i]);
-	puts ("");
-      }
 
   if (sysinfo)
-    {
-      dump_sysinfo ();
-      if (!check_setup)
-	{
-	  puts ("");
-	  dump_setup (verbose, NULL, false);
-	  puts ("");
-	}
-    }
+    dump_sysinfo ();
 
   if (!givehelp)
-    puts ("Use -h to see help about each section");
+    printf ("Use -h to see help about each section\n");
 
   return 0;
 }

@@ -1,6 +1,6 @@
-/* init.cc
+/* init.cc for WIN32.
 
-   Copyright 1996, 1997, 1998, 1999, 2000, 2001 Red Hat, Inc.
+   Copyright 1996, 1997, 1998, 1999, 2000 Cygnus Solutions.
 
 This file is part of Cygwin.
 
@@ -8,10 +8,10 @@ This software is a copyrighted work licensed under the terms of the
 Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
 details. */
 
-#include "winsup.h"
 #include <stdlib.h>
-#include "thread.h"
-#include "perprocess.h"
+#include "winsup.h"
+
+extern HMODULE cygwin_hmodule;
 
 int NO_COPY dynamically_loaded;
 
@@ -27,8 +27,8 @@ WINAPI dll_entry (HANDLE h, DWORD reason, void *static_load)
     case DLL_THREAD_ATTACH:
       if (user_data->threadinterface)
 	{
-	  if (!TlsSetValue(user_data->threadinterface->reent_index,
-		    &user_data->threadinterface->reents))
+	  if ( !TlsSetValue(user_data->threadinterface->reent_index,
+                    &user_data->threadinterface->reents))
 	    api_fatal("Sig proc MT init failed\n");
 	}
       break;

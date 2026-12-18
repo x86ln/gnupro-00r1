@@ -1,14 +1,3 @@
-2002-07-26  Jim Wilson  <wilson@redhat.com>
-
-	* gcc.dg/zero-len-1.c: Don't expect warnings on lines 7 and 8.
-	Add "nested" to warning regexp for line 11.
-
-2002-06-10  Richard Sandiford  <rsandifo@redhat.com>
-
-	* gcc.dg/zero-len-1.c,
-	* gcc.c-torture/execute/zerolen-1.c,
-	* gcc.c-torture/execute/zerolen-2.c: New tests.
-
 2000-11-25  Jason Merrill  <jason@redhat.com>
 
         * Fix XFAIL pattern in g++.mike/p6610a.C

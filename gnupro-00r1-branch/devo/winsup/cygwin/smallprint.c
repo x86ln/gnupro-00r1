@@ -1,6 +1,6 @@
 /* smallprint.c: small print routines for WIN32
 
-   Copyright 1996, 1998, 2000, 2001 Red Hat, Inc.
+   Copyright 1996, 1998, 2000 Cygnus Solutions.
 
 This file is part of Cygwin.
 
@@ -8,11 +8,10 @@ This software is a copyrighted work licensed under the terms of the
 Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
 details. */
 
-#include "winsup.h"
 #include <stdarg.h>
+#include <string.h>
 #include <stdlib.h>
 #include <ctype.h>
-#define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
 int __small_sprintf (char *dst, const char *fmt,...);
@@ -154,6 +153,32 @@ __small_vsprintf (char *dst, const char *fmt, va_list ap)
 		  for (i = 0; *s && i < n; i++)
 		    *dst++ = *s++;
 		  break;
+		case 'F':
+		{
+		  const char *p, *pe;
+		  s = va_arg (ap, char *);
+		  for (p = s; (pe = strchr (p, '(')); p = pe + 1)
+		    if (isalnum ((int)pe[-1]) || pe[-1] == '_')
+		      break;
+		    else if (isspace((int)pe[-1]))
+		      {
+			pe--;
+			break;
+		      }
+		  if (!pe)
+		    pe = strchr (s, '\0');
+		  for (p = pe; p > s; p--)
+		    if (p != pe && *p == ' ')
+		      {
+			p++;
+			break;
+		      }
+		  if (*p == '*')
+		    p++;
+		  while (p < pe)
+		    *dst++ = *p++;
+		  break;
+		}
 		default:
 		  *dst++ = '?';
 		  *dst++ = fmt[-1];
@@ -181,7 +206,7 @@ __small_sprintf (char *dst, const char *fmt,...)
 void
 small_printf (const char *fmt,...)
 {
-  char buf[16384];
+  char buf[2000];
   va_list ap;
   DWORD done;
   int count;
@@ -199,33 +224,6 @@ small_printf (const char *fmt,...)
   count = __small_vsprintf (buf, fmt, ap);
   va_end (ap);
 
-  WriteFile (GetStdHandle (STD_ERROR_HANDLE), buf, count, &done, NULL);
+  WriteFile (GetStdHandle (STD_ERROR_HANDLE), buf, count, &done, 0);
   FlushFileBuffers (GetStdHandle (STD_ERROR_HANDLE));
 }
-
-#ifdef DEBUGGING
-static HANDLE NO_COPY console_handle = NULL;
-void
-console_printf (const char *fmt,...)
-{
-  char buf[16384];
-  va_list ap;
-  DWORD done;
-  int count;
-
-  if (!console_handle)
-    console_handle = CreateFileA ("CON", GENERIC_WRITE,
-				  FILE_SHARE_READ | FILE_SHARE_WRITE,
-				  NULL, OPEN_EXISTING, 0, 0);
-
-  if (console_handle == INVALID_HANDLE_VALUE)
-    console_handle = GetStdHandle (STD_ERROR_HANDLE);
-
-  va_start (ap, fmt);
-  count = __small_vsprintf (buf, fmt, ap);
-  va_end (ap);
-
-  WriteFile (console_handle, buf, count, &done, NULL);
-  FlushFileBuffers (console_handle);
-}
-#endif

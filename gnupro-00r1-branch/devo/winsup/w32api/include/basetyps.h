@@ -26,11 +26,7 @@
 #define PURE	=0
 #define THIS_
 #define THIS	void
-/*
- __attribute__((com_interface)) is obsolete in __GNUC__ >= 3
- g++ vtables are now COM-compatible by default
-*/
-#if defined(__GNUC__) &&  __GNUC__ < 3 && !defined(NOCOMATTRIBUTE)
+#if defined(__GNUC__) && !defined(NOCOMATTRIBUTE)
 #define DECLARE_INTERFACE(i) interface __attribute__((com_interface)) i
 #define DECLARE_INTERFACE_(i,b) interface __attribute__((com_interface)) i : public b
 #else
@@ -78,8 +74,8 @@ DECLARE_INTERFACE_(I,IUnknown) \
 
 #endif /* __OBJC__ */
 
-#ifndef _GUID_DEFINED /* also defined in winnt.h */
-#define _GUID_DEFINED
+#ifndef GUID_DEFINED
+#define GUID_DEFINED
 typedef struct _GUID
 {
     unsigned long Data1;
@@ -87,7 +83,7 @@ typedef struct _GUID
     unsigned short Data3;
     unsigned char Data4[8];
 } GUID,*REFGUID,*LPGUID;
-#endif /* _GUID_DEFINED */
+#endif /* GUID_DEFINED */
 #ifndef UUID_DEFINED
 #define UUID_DEFINED
 typedef GUID UUID;

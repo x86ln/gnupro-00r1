@@ -7,7 +7,7 @@ char rflag;
 char tflag;
 char vflag;
 /* The version number is also stored in skeleton.c.  */
-char *yaccversion = "Berkeley Yacc (+28-gnupro-00r1p1)";
+char *yaccversion = "Berkeley Yacc (+28-gnupro-00r1)";
 char emitident;
 
 char *file_prefix = "y";

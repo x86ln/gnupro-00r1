@@ -1,6 +1,6 @@
 /* crt0.h: header file for crt0.
 
-   Copyright 2000, 2001 Red Hat, Inc.
+   Copyright 2000 Cygnus Solutions.
 
 This file is part of Cygwin.
 

@@ -1,7 +1,7 @@
 /* fhandler_tape.cc.  See fhandler.h for a description of the fhandler
    classes.
 
-   Copyright 1999, 2000, 2001 Red Hat, Inc.
+   Copyright 1999, 2000 Cygnus Solutions.
 
 This file is part of Cygwin.
 
@@ -9,19 +9,13 @@ This software is a copyrighted work licensed under the terms of the
 Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
 details. */
 
-#include "winsup.h"
 #include <sys/termios.h>
 #include <fcntl.h>
 #include <errno.h>
 #include <unistd.h>
+#include "winsup.h"
+
 #include <sys/mtio.h>
-#include "cygerrno.h"
-#include "perprocess.h"
-#include "security.h"
-#include "fhandler.h"
-#include "path.h"
-#include "dtable.h"
-#include "cygheap.h"
 
 /**********************************************************************/
 /* fhandler_dev_tape */
@@ -29,6 +23,7 @@ details. */
 void
 fhandler_dev_tape::clear (void)
 {
+  norewind = 0;
   lasterr = 0;
   fhandler_dev_raw::clear ();
 }
@@ -54,36 +49,43 @@ fhandler_dev_tape::is_eof (int win_error)
   return ret;
 }
 
-fhandler_dev_tape::fhandler_dev_tape (int unit)
-  : fhandler_dev_raw (FH_TAPE, unit)
+fhandler_dev_tape::fhandler_dev_tape (const char *name, int unit) : fhandler_dev_raw (FH_TAPE, name, unit)
 {
-  debug_printf ("unit: %d", unit);
+  set_cb (sizeof *this);
 }
 
 int
-fhandler_dev_tape::open (path_conv *real_path, int flags, mode_t)
+fhandler_dev_tape::open (const char *path, int flags, mode_t)
 {
   int ret;
+  int minor;
 
+  if (get_device_number (path, minor) != FH_TAPE)
+    {
+      set_errno (EINVAL);
+      return -1;
+    }
+
+  norewind = (minor >= 128);
   devbufsiz = 1L;
 
-  ret = fhandler_dev_raw::open (real_path, flags);
+  ret = fhandler_dev_raw::open (path, flags);
   if (ret)
     {
       struct mtget get;
       struct mtop op;
       struct mtpos pos;
 
-      if (!ioctl (MTIOCGET, &get))
-	/* Tape drive supports and is set to variable block size. */
-	if (get.mt_dsreg == 0)
-	  devbufsiz = get.mt_maxblksize;
-	else
+      if (! ioctl (MTIOCGET, &get))
+        /* Tape drive supports and is set to variable block size. */
+        if (get.mt_dsreg == 0)
+          devbufsiz = get.mt_maxblksize;
+        else
 	  devbufsiz = get.mt_dsreg;
-	varblkop = get.mt_dsreg == 0;
+        varblkop = get.mt_dsreg == 0;
 
       if (devbufsiz > 1L)
-	devbuf = new char [devbufsiz];
+	devbuf = new char [ devbufsiz ];
 
       /* The following rewind in position 0 solves a problem which appears
        * in case of multi volume archives: The last ReadFile on first medium
@@ -130,7 +132,7 @@ fhandler_dev_tape::close (void)
   // To protected reads on signaling (e.g. Ctrl-C)
   eof_detected = 1;
 
-  if (is_rewind_device ())
+  if (! norewind)
     {
       debug_printf ("rewinding\n");
       op.mt_op = MTREW;
@@ -147,11 +149,11 @@ fhandler_dev_tape::close (void)
 }
 
 int
-fhandler_dev_tape::fstat (struct stat *buf, path_conv *pc)
+fhandler_dev_tape::fstat (struct stat *buf)
 {
   int ret;
 
-  if (!(ret = fhandler_base::fstat (buf, pc)))
+  if (! (ret = fhandler_dev_raw::fstat (buf)))
     {
       struct mtget get;
 
@@ -225,6 +227,7 @@ fhandler_dev_tape::dup (fhandler_base *child)
 {
   fhandler_dev_tape *fhc = (fhandler_dev_tape *) child;
 
+  fhc->norewind = norewind;
   fhc->lasterr = lasterr;
   return fhandler_dev_raw::dup (child);
 }
@@ -318,50 +321,48 @@ fhandler_dev_tape::ioctl (unsigned int cmd, void *buf)
 		  break;
 		}
 	      if ((op->mt_count == 0
-		   && !tape_get_feature (TAPE_DRIVE_VARIABLE_BLOCK))
-		  || (op->mt_count > 0
-		      && (op->mt_count < min || op->mt_count > max)))
+                   && !tape_get_feature (TAPE_DRIVE_VARIABLE_BLOCK))
+                  || (op->mt_count > 0
+                      && (op->mt_count < min || op->mt_count > max)))
 		{
 		  ret = ERROR_INVALID_PARAMETER;
 		  break;
 		}
 	      if (devbuf && op->mt_count > 0
-		  && (size_t) op->mt_count < devbufend - devbufstart)
+                  && (size_t) op->mt_count < devbufend - devbufstart)
 		{
 		  ret = ERROR_MORE_DATA;
 		  break;
 		}
 	      if (! (ret = tape_set_blocksize (op->mt_count)))
 		{
-		  size_t size = 0;
-		  if (op->mt_count == 0)
+                  size_t size = 0;
+                  if (op->mt_count == 0)
+                    {
+                      struct mtget get;
+                      if ((ret = tape_status (&get)) != NO_ERROR)
+                        break;
+                      size = get.mt_maxblksize;
+                      ret = NO_ERROR;
+                    }
+		  char *buf = new char [ size ];
+                  if (!buf)
+                    {
+                      ret = ERROR_OUTOFMEMORY;
+                      break;
+                    }
+		  if (devbuf)
 		    {
-		      struct mtget get;
-		      if ((ret = tape_status (&get)) != NO_ERROR)
-			break;
-		      size = get.mt_maxblksize;
-		      ret = NO_ERROR;
-		    }
-		  char *buf = NULL;
-		  if (size > 1L && !(buf = new char [size]))
-		    {
-		      ret = ERROR_OUTOFMEMORY;
-		      break;
-		    }
-		  if (devbufsiz > 1L && size > 1L)
-		    {
-		      memcpy(buf, devbuf + devbufstart,
-			     devbufend - devbufstart);
+		      memcpy(buf,devbuf + devbufstart, devbufend - devbufstart);
 		      devbufend -= devbufstart;
+		      delete [] devbuf;
 		    }
 		  else
 		    devbufend = 0;
-		  if (devbufsiz > 1L)
-		    delete [] devbuf;
 		  devbufstart = 0;
 		  devbuf = buf;
 		  devbufsiz = size;
-		  varblkop = op->mt_count == 0;
+                  varblkop = op->mt_count == 0;
 		}
 	    }
 	    break;
@@ -661,7 +662,7 @@ fhandler_dev_tape::tape_get_blocksize (long *min, long *def, long *max, long *cu
 
   while (((lasterr = GetTapeParameters (get_handle (),
 					GET_TAPE_MEDIA_INFORMATION,
-					(varlen = sizeof dp, &varlen),
+					(varlen = sizeof mp, &varlen),
 					&mp)) == ERROR_MEDIA_CHANGED)
 	 || (lasterr == ERROR_BUS_RESET))
     ;
@@ -692,7 +693,7 @@ fhandler_dev_tape::tape_set_blocksize (long count)
   if (lasterr)
     return lasterr;
 
-  if (count != 0 && (count < min || count > max))
+  if (count < min || count > max)
     return tape_error (ERROR_INVALID_PARAMETER, "tape_set_blocksize");
 
   mp.BlockSize = count;
@@ -732,12 +733,9 @@ fhandler_dev_tape::tape_status (struct mtget *get)
 	 || (lasterr == ERROR_BUS_RESET))
     ;
 
-  /* Setting varlen to sizeof DP is by intention, actually! Never set
-     it to sizeof MP which seems to be more correct but results in a
-     ERROR_MORE_DATA error at least on W2K. */
   if ((lasterr) || (lasterr = GetTapeParameters (get_handle (),
 						 GET_TAPE_MEDIA_INFORMATION,
-						 (varlen = sizeof dp, &varlen),
+						 (varlen = sizeof mp, &varlen),
 						 &mp)))
     notape = 1;
 
@@ -795,7 +793,6 @@ fhandler_dev_tape::tape_status (struct mtget *get)
   get->mt_defblksize = dp.DefaultBlockSize;
   get->mt_featureslow = dp.FeaturesLow;
   get->mt_featureshigh = dp.FeaturesHigh;
-  get->mt_eotwarningzonesize = dp.EOTWarningZoneSize;
 
   return 0;
 }

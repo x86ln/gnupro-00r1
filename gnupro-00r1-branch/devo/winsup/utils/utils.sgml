@@ -9,7 +9,6 @@ specifically for Cygwin.</para>
 
 <screen>
 Usage: cygcheck [-s] [-v] [-r] [-h] [program ...]
-  -c = check current package setup
   -s = system information
   -v = verbose output (indented) (for -s or programs)
   -r = registry search (requires -s)
@@ -27,11 +26,6 @@ of that program or programs.  If you specify the <literal>-s</literal>
 option, it will give general system information.  If you specify
 <literal>-s</literal> and list one or more programs on the command line,
 it reports on both.</para>
-
-<para>The <literal>-c</literal> option causes the "program" arguments
-to be interpreted as package names.  <command>cygcheck</command> will
-report the current version of the package that you specify.  With no
-arguments, <command>cygcheck</command> will report on all packages.</para>
 
 <para>The <command>cygcheck</command> program should be used to send
 information about your system to Cygnus for troubleshooting (if your
@@ -70,21 +64,15 @@ or if you know what everything is already, just leave this out.</para>
 <sect2 id="cygpath"><title>cygpath</title>
 
 <screen>
-Usage: cygpath.exe [-p|--path] (-u|--unix)|(-w|--windows [-s|--short-name]) filename
-  -a|--absolute         output absolute path
-  -c|--close handle     close handle (for use in captured process)
-  -f|--file file        read file for input path information
-  -i|--ignore           ignore missing argument
-  -p|--path             filename argument is a path
-  -s|--short-name       print Windows short form of filename
-  -u|--unix             print Unix form of filename
-  -v|--version          output version information and exit
-  -w|--windows          print Windows form of filename
-  -A|--allusers         use `All Users' instead of current user for -D, -P
-  -D|--desktop          output `Desktop' directory and exit
-  -P|--smprograms       output Start Menu `Programs' directory and exit
-  -S|--sysdir           output system directory and exit
-  -W|--windir           output `Windows' directory and exit
+Usage: cygpath [-p|--path] (-u|--unix)|(-w|--windows) filename
+       cygpath [-v|--version]
+       cygpath [-W|--windir|-S|--sysdir]
+  -u|--unix     print UNIX form of filename
+  -w|--windows  print Windows form of filename
+  -p|--path     filename argument is a path
+  -v|--version  print program version
+  -W|--windir   print windows directory
+  -S|--sysdir   print system directory
 </screen>
 
 <para>The <command>cygpath</command> program is a utility that
@@ -99,9 +87,7 @@ here.</para>
 indicate whether you want a conversion from Windows to UNIX (POSIX)
 format (<literal>-u</literal>) or a conversion from UNIX (POSIX) to
 Windows format (<literal>-w</literal>).  You must give exactly
-one of these.  To give neither or both is an error.  Use the
-<literal>-s</literal> option in combination with the <literal>-w
-</literal> option to convert to Windows short form.</para>
+one of these.  To give neither or both is an error.</para>
 
 <para>The <literal>-p</literal> option means that you want to convert
 a path-style string rather than a single filename.  For example, the
@@ -110,38 +96,22 @@ colon-delimited in UNIX.  By giving <literal>-p</literal> you are
 instructing <command>cygpath</command> to convert between these
 formats.</para>
 
-<para>The <literal>-i</literal> option supresses the print out of the
-usage message if no filename argument was given.  It can be used in
-make file rules converting variables to a proper format that may be
-omitted.</para>
-
 <example><title>Example cygpath usage</title>
 <screen>
 #!/bin/sh
-for i in `echo *.exe | sed 's/\.exe/.cc/'`
+for i in `echo *.exe | sed 's/\.exe/cc/'`
 do
-  notepad "`cygpath -w $i`"
+  notepad `cygpath -w $i`
 done
 </screen>
 </example>
-
-<para>The capital options 
-<literal>-D</literal>, <literal>-P</literal>, <literal>-S</literal>, and
-<literal>-W</literal> output directories used by Windows that are not the
-same on all systems, for example <literal>-S</literal> might output 
-C:\WINNT\SYSTEM32 or C:\WINDOWS\SYSTEM. The <literal>-A</literal> option
-forces use of the "All Users" directories instead of the current user
-for the <literal>-D</literal> and <literal>-P</literal> options.
-On Win9x systems with only a single user, <literal>-A</literal> has no
-effect; <literal>-D</literal> and <literal>-AD</literal> would have the
-same output.
 
 </sect2>
 
 <sect2 id="kill"><title>kill</title>
 
 <screen>
-Usage: kill [-f] [-sigN] pid1 [pid2 ...]
+Usage: kill [-sigN] pid1 [pid2 ...]
 </screen>
 
 <para>The <command>kill</command> program allows you to send arbitrary
@@ -151,22 +121,20 @@ also send program-specified signals such as SIGUSR1 to trigger actions
 within the program, like enabling debugging or re-opening log files.
 Each program defines the signals they understand.</para>
 
-<para>Note that, unless you specific the <literal>-f</literal> option,
-the "pid" values are the Cygwin pids, not the Windows pids.  To get a
-list of running programs and their Cygwin pids, use the Cygwin
-<command>ps</command> program. <command>ps -W</command> will display
-<emphasis>all</emphasis> windows pids.</para>
+<para>Note that the "pid" values are the Cygwin pids, not the Windows
+pids.  To get a list of running programs and their Cygwin pids, use
+the Cygwin <command>ps</command> program.</para>
 
-<para>To send a specific signal, use the <literal>-signN</literal>
-option, either with a signal number or a signal name (minus the "SIG"
-part), like these examples:</para>
+<para>To send a specific signal, use the
+<literal>-signN</literal> option, either
+with a signal number or a signal name (minus the "SIG" part), like
+these examples:</para>
 
-<example><title>Using the kill command</title>
+<example><title>Specifying signals with the kill command</title>
 <screen>
 <prompt>$</prompt> <userinput>kill 123</userinput>
 <prompt>$</prompt> <userinput>kill -1 123</userinput>
 <prompt>$</prompt> <userinput>kill -HUP 123</userinput>
-<prompt>$</prompt> <userinput>kill -f 123</userinput>
 </screen>
 </example>
 
@@ -216,20 +184,15 @@ SIGUSR2     31    user defined signal 2
 <sect2 id="mkgroup"><title>mkgroup</title>
 
 <screen>
-usage: mkgroup [options] [domain]
-  This program prints a /etc/group file to stdout
-  Options:
-     -l,--local             print local group information
-     -d,--domain            print global group information from the domain
-                            specified (or from the current domain if there is
-                            no domain specified)
-     -o,--id-offset offset  change the default offset (10000) added to uids
-                            in domain accounts.
-     -s,--no-sids           don't print SIDs in pwd field
-                            (this affects ntsec)
-     -u,--users             print user list in gr_mem field
-     -?,--help              print this message
-  One of `-l' or `-d' must be given on NT/W2K.
+usage: mkgroup &lt;options&gt; [domain]
+This program prints group information to stdout
+Options:\n");
+    -l,--local           print pseudo group information if there is
+                         no domain
+    -d,--domain          print global group information from the domain
+                         specified (or from the current domain if there is
+                         no domain specified)
+    -?,--help            print this message
 </screen>
 
 <para>The <command>mkgroup</command> program can be used to help
@@ -260,24 +223,14 @@ local machine or the default (or given) domain.</para>
 
 <screen>
 Usage: mkpasswd [options] [domain]
-  Usage: mkpasswd [OPTION]... [domain]
-  This program prints a /etc/passwd file to stdout
-  Options:
-     -l,--local              print local user accounts
-     -d,--domain             print domain accounts (from current domain
-                             if no domain specified)
-     -o,--id-offset offset   change the default offset (10000) added to uids
-                             in domain accounts.
-     -g,--local-groups       print local group information too
-                             if no domain specified
-     -m,--no-mount           don't use mount points for home dir
-     -s,--no-sids            don't print SIDs in GCOS field
-                             (this affects ntsec)
-     -p,--path-to-home path  if user account has no home dir, use
-                             path instead of /home/
-     -u,--username username  only return information for the specified user
-     -?,--help               displays this message
-  One of `-l', `-d' or `-g' must be given on NT/W2K.
+This program prints a /etc/passwd file to stdout
+Options are
+   -l,--local              print local accounts
+   -d,--domain             print domain accounts (from current domain
+                           if no domain specified
+   -g,--local-groups       print local group information too
+   -?,--help               displays this message
+This program does only work on Windows NT
 </screen>
 
 <para>The <command>mkpasswd</command> program can be used to help
@@ -307,7 +260,7 @@ local machine or the default (or given) domain.</para>
 
 <screen>
 Usage passwd [name]
-      passwd [-x max] [-n min] [-i inact] [-L len]
+      passwd [-x max] [-n min] [-i inact] [-L len] 
       passwd {-l|-u|-S} name
   -x max   set max age of passwords
   -n min   set min age of passwords
@@ -341,12 +294,12 @@ at this time.  If not, <command>passwd</command> refuses to change the
 password and exits.</para>
 
 <para>Password expiry and length: The password aging information may be
-changed by the administrators with the <literal>-x</literal>,
-<literal>-n</literal> and <literal>-i</literal> options.  The
+changed by the administrators with the <literal>-x</literal>, 
+<literal>-n</literal> and <literal>-i</literal> options.  The 
 <literal>-x</literal> option is used to set the maximum number of days
 a password remains valid.  After <emphasis>max</emphasis> days, the
 password is required to be changed.  The <literal>-n</literal> option is
-used to set the minimum number of days before a password may be changed.
+used to set the minimum number of days before a password may be changed.  
 The user will not be permitted to change the password until
 <emphasis>min</emphasis> days have elapsed.  The <literal>-i</literal>
 option is used to disable an account after the password has been expired
@@ -359,8 +312,8 @@ for users, which doesn't belong to the administrators group, to
 password length are 0 to 14.  In any of the above cases, a value of 0
 means `no restrictions'.</para>
 
-<para>Account maintenance: User accounts may be locked and unlocked with the
-<literal>-l</literal> and <literal>-u</literal> flags.  The
+<para>Account maintenance: User accounts may be locked and unlocked with the 
+<literal>-l</literal> and <literal>-u</literal> flags.  The 
 <literal>-l</literal> option disables an account.  The <literal>-u</literal>
 option re-enables an account.</para>
 
@@ -376,24 +329,16 @@ some systems.</para>
 
 <screen>
 Usage mount
-      mount [options] &lt;win32path&gt; &lt;posixpath&gt;
+      mount [-bfs] &lt;win32path&gt; &lt;posixpath&gt;
+      mount [-bs] --change-cygdrive-prefix&lt;posixpath&gt;
+      mount --import-old-mounts
 
-  -b, --binary                  text files are equivalent to binary files
-                                (newline = \n)
-  -c, --change-cygdrive-prefix  change the cygdrive path prefix to &lt;posixpath&gt;
-  -f, --force                   force mount, don't warn about missing mount
-                                point directories
-  -i, --import-old-mounts copy  old registry mount table mounts into the current
-                                mount areas
-  -p, --show-cygdrive-prefix    show user and/or system cygdrive path prefix
-  -s, --system                  add mount point to system-wide registry location
-  -t, --text       (default)    text files get \r\n line endings
-  -u, --user       (default)    add mount point to user registry location
-  -x, --executable              treat all files under mount point as executables
-  -X, --cygwin-executable       treat all files under mount point as cygwin
-                                executables
-  -m, --mount-commands          write mount commands to replace user and
-                                system mount points and cygdrive prefixes
+  -b = text files are equivalent to binary files (newline = \n)
+  -x = files in the mounted directory are automatically given execute permission.
+  -f = force mount, don't warn about missing mount point directories
+  -s = add mount point to system-wide registry location
+  --change-automount-prefix = change path prefix used for automatic mount points
+  --import-old-mounts = copy old registry mount table mounts into the current mount areas
 
   When invoked without any arguments, mount displays the current mount table.
 </screen>
@@ -429,9 +374,9 @@ to the current user.</para>
 
 <para>The <command>mount</command> utility is also the mechanism for
 adding new mounts to the mount table.  The following example
-demonstrates how to mount the directory
+demonstrates how to mount the directory 
 <filename>C:\cygnus\cygwin-b20\H-i586-cygwin32\bin</filename>
-to <filename>/bin</filename> and the network directory
+to <filename>/bin</filename> and the network directory 
 <filename>\\pollux\home\joe\data</filename> to <filename>/data</filename>.
 <filename>/bin</filename> is assumed to already exist.</para>
 
@@ -469,7 +414,7 @@ instead of the user-specific one.  System-wide mounts are displayed
 by <command>mount</command> as being of the "system" type, as is the
 case for the <filename>/</filename> partition in the last example.
 Under Windows NT, only those users with Administrator priviledges are
-permitted to modify the system-wide mount table.</para>
+permitted to modify the system-wide mount table.</para> 
 
 <para>Note that a given POSIX path may only exist once in the user
 table and once in the global, system-wide table.  Attempts to replace
@@ -567,12 +512,10 @@ find <filename>mtpt</filename>.
 
 <screen>
 Usage ps [-aefl] [-u uid]
-  -a, -e   show processes of all users
   -f       show process uids, ppids
   -l       show process uids, ppids, pgids, winpids
-  -s	   short process listing
-  -u uid   show processes owned by uid
-  -W	   show all windows processes, not just cygwin processes
+  -u uid   list processes owned by uid
+  -a, -e   show processes of all users
 </screen>
 
 <para>The <command>ps</command> program gives the status of all the
@@ -588,13 +531,13 @@ program.</para>
 <sect2 id="umount"><title>umount</title>
 
 <screen>
-Usage umount [options] &lt;posixpath&gt;
-  -A, --remove-all-mounts       remove all mounts
-  -c, --remove-cygdrive-prefix  remove cygdrive prefix
-  -s, --system                  remove system mount
-  -S, --remove-system-mounts    remove all system mounts
-  -u, --user                    remove user mount
-  -U, --remove-user-mounts      remove all user mounts
+Usage umount [-s] &lt;posixpath&gt;
+-s = remove mount point from system-wide registry location
+
+--remove-all-mounts = remove all mounts
+--remove-auto-mounts = remove all automatically mounted mounts
+--remove-user-mounts = remove all mounts in the current user mount registry area, including auto mounts
+--remove-system-mounts = Remove all mounts in the system-wide mount registry area
 </screen>
 
 <para>The <command>umount</command> program removes mounts from the
@@ -608,7 +551,7 @@ removing the mount from the system-wide registry area instead
 all mounts of a particular type.  With the extended options it is
 possible to remove all mounts, all automatically-mounted mounts, all
 mounts in the current user's registry area, or all mounts in the
-system-wide registry area (with Administrator privileges).</para>
+system-wide registry area (with Administrator priviledges).</para>
 
 <para>See <Xref Linkend="mount">) for more information on the mount
 table.</para>
@@ -617,79 +560,62 @@ table.</para>
 <sect2 id="strace"><title>strace</title>
 
 <screen>
-Usage strace [options] program [args...]
+Usage strace [-m mask] [-o output-file] [ft] program [args...]
 
-  -b, --buffer-size=SIZE       set size of output file buffer
-  -d, --no-delta               don't display the delta-t microsecond timestamp
-  -f, --trace-children         also trace forked child processes
-  -h, --help                   display help info
-  -m, --mask=MASK              set message filter mask
-  -o, --output=FILENAME        set output file to FILENAME
-  -n, --crack-error-numbers    output descriptive text instead of error
-                               numbers for Windows errors
-  -S, --flush-period=PERIOD    flush buffered strace output every PERIOD secs
-  -t, --timestamp              use an absolute hh:mm:ss timestamp insted of the
-                               default microsecond timestamp.  Implies -d
-  -v, --version                display version info
-  -w, --new-window             spawn program under test in a new window
-
-    MASK can be any combination of the following mnemonics and/or hex values
-    (0x is optional).  Combine masks with '+' or ',' like so:
-
-                      --mask=wm+system,malloc+0x00800
-
-    Mnemonic Hex     Corresponding Def  Description
-    =========================================================================
-    all      0x00001 (_STRACE_ALL)      All strace messages.
-    flush    0x00002 (_STRACE_FLUSH)    Flush output buffer after each message.
-    inherit  0x00004 (_STRACE_INHERIT)  Children inherit mask from parent.
-    uhoh     0x00008 (_STRACE_UHOH)     Unusual or weird phenomenon.
-    syscall  0x00010 (_STRACE_SYSCALL)  System calls.
-    startup  0x00020 (_STRACE_STARTUP)  argc/envp printout at startup.
-    debug    0x00040 (_STRACE_DEBUG)    Info to help debugging. 
-    paranoid 0x00080 (_STRACE_PARANOID) Paranoid info.
-    termios  0x00100 (_STRACE_TERMIOS)  Info for debugging termios stuff.
-    select   0x00200 (_STRACE_SELECT)   Info on ugly select internals.
-    wm       0x00400 (_STRACE_WM)       Trace Windows msgs (enable _strace_wm).
-    sigp     0x00800 (_STRACE_SIGP)     Trace signal and process handling.
-    minimal  0x01000 (_STRACE_MINIMAL)  Very minimal strace output.
-    exitdump 0x04000 (_STRACE_EXITDUMP) Dump strace cache on exit.
-    system   0x08000 (_STRACE_SYSTEM)   Cache strace messages.
-    nomutex  0x10000 (_STRACE_NOMUTEX)  Don't use mutex for synchronization.
-    malloc   0x20000 (_STRACE_MALLOC)   Trace malloc calls.
-    thread   0x40000 (_STRACE_THREAD)   Thread-locking calls.
+-m mask		  mask for reporting cygwin events (default 1)
+-o output-file	  output file to hold strace events (default stderr)
+-f		  follow forked subprocesses
+-t		  convert Win32 error messages to text
+-s		  remove mount point from system-wide registry location
 </screen>
 
 <para>The <command>strace</command> program executes a program, and
 optionally the children of the program, reporting any Cygwin DLL output
 from the program(s) to file.  This program is mainly useful for debugging
-the Cygwin DLL itself.</para>
+the Cygwin DLL itself.
+
+The mask argument is a hexadecimal string signifying which events should be
+reported.  The valid bits to set are as follows:
+</para>
+
+<screen>
+  Bit			Explanation
+0x00000001		All strace output is collected
+0x00000002		Unusual or weird phenomenon
+0x00000010		System calls
+0x00000020		argv/envp printout at startup
+0x00000040		Information useful for DLL debugging
+0x00000080		Paranoid information
+0x00000100		Termios debbugging
+0x00000200		Select() function debugging
+0x00000400		Window message debugging
+0x00000800		Signal and process handling
+0x00001000		Very minimal strace output
+0x00020000		Malloc calls
+0x00040000		Thread locking calls
+</screen>
 </sect2>
 
 <sect2 id="regtool"><title>regtool</title>
 
 <screen>
-Regtool Copyright (c) 2000 Red Hat Inc
- regtool -h  - print this message
- regtool [-v|-p|-k|-l] list [key]  - list subkeys and values
-     -p=postfix, like ls -p, appends / postfix to key names
-     -k=keys, lists only keys
-     -l=values, lists only values
- regtool [-v] add [key\subkey]  - add new subkey
- regtool [-v] remove [key]  - remove key
- regtool [-v|-q] check [key]  - exit 0 if key exists, 1 if not
- regtool [-i|-s|-e|-m] set [key\value] [data ...]  - set value
+regtool -h  - print this message
+regtool [-v] list [key]  - list subkeys and values
+regtool [-v] add [key\subkey]  - add new subkey
+regtool [-v] remove [key]  - remove key
+regtool [-v|-q] check [key]  - exit 0 if key exists, 1 if not
+regtool [-i|-s|-e|-m] set [key\value] [data ...]  - set value
      -i=integer -s=string -e=expand-string -m=multi-string
- regtool [-v] unset [key\value]  - removes value from key
- regtool [-q] get [key\value]  - prints value to stdout
+regtool [-v] unset [key\value]  - removes value from key
+regtool [-q] get [key\value]  - prints value to stdout
      -q=quiet, no error msg, just return nonzero exit if key/value missing
- keys are like \prefix\key\key\key\value, where prefix is any of:
+keys are like \prefix\key\key\key\value, where prefix is any of:
    root     HKCR  HKEY_CLASSES_ROOT
    config   HKCC  HKEY_CURRENT_CONFIG
    user     HKCU  HKEY_CURRENT_USER
    machine  HKLM  HKEY_LOCAL_MACHINE
    users    HKU   HKEY_USERS
- example: \user\software\Microsoft\Clock\iFormat
+example: \user\software\Microsoft\Clock\iFormat
 </screen>
 
 <para>The <command>regtool</command> program allows shell scripts

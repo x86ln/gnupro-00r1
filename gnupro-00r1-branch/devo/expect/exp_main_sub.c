@@ -566,7 +566,7 @@ char **argv;
 			}
 			break;
 		case 'd': exp_is_debugging = TRUE;
-			debuglog("expect version %s-gnupro-00r1p1\r\n",exp_version);
+			debuglog("expect version %s-gnupro-00r1\r\n",exp_version);
 			break;
 #ifdef TCL_DEBUGGER
 		case 'D':
@@ -603,7 +603,7 @@ char **argv;
 			sys_rc = FALSE;
 			break;
 		case 'v':
-			printf("expect version %s-gnupro-00r1p1\n", exp_version);
+			printf("expect version %s-gnupro-00r1\n", exp_version);
 			exp_exit (interp, 0);
 			break;
 		default: usage(interp);

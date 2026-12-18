@@ -1,13 +1,3 @@
-/* asm/socket.h
-
-   Copyright 1996, 1997, 1998, 2001 Red Hat, Inc.
-
-This file is part of Cygwin.
-
-This software is a copyrighted work licensed under the terms of the
-Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
-details. */
-
 #ifndef _ASM_SOCKET_H
 #define _ASM_SOCKET_H
 
@@ -33,14 +23,11 @@ details. */
 #define SIOCGLOWAT  _IOR('s',  3, u_long)  /* get low watermark */
 
 /* Needed for if queries */
-#define SIOCGIFCONF     _IOW('s', 100, struct ifconf) /* get if list */
-#define SIOCGIFFLAGS    _IOW('s', 101, struct ifreq) /* Get if flags */
-#define SIOCGIFADDR     _IOW('s', 102, struct ifreq) /* Get if addr */
+#define SIOCGIFCONF  _IOW('s', 100, struct ifconf) /* get if list */
+#define SIOCGIFFLAGS _IOW('s', 101, struct ifreq) /* Get if flags */
+#define SIOCGIFADDR  _IOW('s', 102, struct ifreq) /* Get if addr */
 #define SIOCGIFBRDADDR  _IOW('s', 103, struct ifreq) /* Get if broadcastaddr */
 #define SIOCGIFNETMASK  _IOW('s', 104, struct ifreq) /* Get if netmask */
-#define SIOCGIFHWADDR   _IOW('s', 105, struct ifreq) /* Get hw addr */
-#define SIOCGIFMETRIC   _IOW('s', 106, struct ifreq) /* get metric */
-#define SIOCGIFMTU      _IOW('s', 107, struct ifreq) /* get MTU size */
 
 #define SOL_SOCKET      0xffff          /* options for socket level */
 
@@ -55,17 +42,17 @@ details. */
 #define SO_OOBINLINE    0x0100          /* leave received OOB data in line */
 #define SO_DONTLINGER   (u_int)(~SO_LINGER)
 
-/*
- * Additional options.
- */
-#define SO_SNDBUF       0x1001          /* send buffer size */
-#define SO_RCVBUF       0x1002          /* receive buffer size */
-#define SO_SNDLOWAT     0x1003          /* send low-water mark */
-#define SO_RCVLOWAT     0x1004          /* receive low-water mark */
-#define SO_SNDTIMEO     0x1005          /* send timeout */
-#define SO_RCVTIMEO     0x1006          /* receive timeout */
-#define SO_ERROR        0x1007          /* get error status and clear */
-#define SO_TYPE         0x1008          /* get socket type */
+/*                                                                        
+ * Additional options.                                                    
+ */                                                                       
+#define SO_SNDBUF       0x1001          /* send buffer size */            
+#define SO_RCVBUF       0x1002          /* receive buffer size */         
+#define SO_SNDLOWAT     0x1003          /* send low-water mark */         
+#define SO_RCVLOWAT     0x1004          /* receive low-water mark */      
+#define SO_SNDTIMEO     0x1005          /* send timeout */                
+#define SO_RCVTIMEO     0x1006          /* receive timeout */             
+#define SO_ERROR        0x1007          /* get error status and clear */  
+#define SO_TYPE         0x1008          /* get socket type */             
 
 #endif /* _ASM_SOCKET_H */
 

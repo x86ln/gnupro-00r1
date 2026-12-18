@@ -16,12 +16,12 @@
  *
  *  This code is distributed in the hope that it will be useful but
  *  WITHOUT ANY WARRANTY. ALL WARRANTIES, EXPRESS OR IMPLIED ARE HEREBY
- *  DISCLAIMED. This includes but is not limited to warranties of
+ *  DISCLAMED. This includes but is not limited to warranties of
  *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
  *
- * $Revision: 1.5.6.1 $
- * $Author: release $
- * $Date: 2003/02/04 03:02:13 $
+ * $Revision: 1.5 $
+ * $Author: cgf $
+ * $Date: 2000/06/22 19:09:50 $
  *
  */
 
@@ -72,14 +72,15 @@ unsigned _getdiskfree (unsigned, struct _diskfree_t *);
 #endif
 
 #ifndef _WDIRECT_DEFINED
+
 /* wide character versions. Also in wchar.h */
-#ifdef __MSVCRT__ 
+
 int _wchdir(const wchar_t*);
 wchar_t* _wgetcwd(wchar_t*, int);
 wchar_t* _wgetdcwd(int, wchar_t*, int);
 int _wmkdir(const wchar_t*);
 int _wrmdir(const wchar_t*);
-#endif	/* __MSVCRT__ */
+
 #define _WDIRECT_DEFINED
 #endif
 

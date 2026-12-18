@@ -78,7 +78,7 @@ Boston, MA 02111-1307, USA.  */
 /* The functions in this file for creating and solution program flow graphs
    are very similar to functions in the gcc source file profile.c.  */
 
-char gcov_version_string[] = "GNU gcov version 1.5-gnupro-00r1p1\n";
+char gcov_version_string[] = "GNU gcov version 1.5-gnupro-00r1\n";
 
 /* This is the size of the buffer used to read in source file lines.  */
 

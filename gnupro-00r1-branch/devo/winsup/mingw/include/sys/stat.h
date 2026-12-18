@@ -16,12 +16,12 @@
  *
  *  This code is distributed in the hope that it will be useful but
  *  WITHOUT ANY WARRANTY. ALL WARRANTIES, EXPRESS OR IMPLIED ARE HEREBY
- *  DISCLAIMED. This includes but is not limited to warranties of
+ *  DISCLAMED. This includes but is not limited to warranties of
  *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
  *
- * $Revision: 1.6.6.1 $
- * $Author: release $
- * $Date: 2003/02/04 03:02:13 $
+ * $Revision: 1.6 $
+ * $Author: cgf $
+ * $Date: 2000/06/22 19:09:50 $
  *
  */
 
@@ -46,7 +46,7 @@
  */
 #define	_S_IFIFO	0x1000	/* FIFO */
 #define	_S_IFCHR	0x2000	/* Character */
-#define	_S_IFBLK	0x3000	/* Block: Is this ever set under w32? */
+#define	_S_IFBLK	0x3000	/* Block */
 #define	_S_IFDIR	0x4000	/* Directory */
 #define	_S_IFREG	0x8000	/* Regular */
 
@@ -61,11 +61,11 @@
 #define	_S_IWUSR	_S_IWRITE
 #define	_S_IRUSR	_S_IREAD
 
-#define	_S_ISDIR(m)	(((m) & _S_IFMT) == _S_IFDIR)
-#define	_S_ISFIFO(m)	(((m) & _S_IFMT) == _S_IFIFO)
-#define	_S_ISCHR(m)	(((m) & _S_IFMT) == _S_IFCHR)
-#define	_S_ISBLK(m)	(((m) & _S_IFMT) == _S_IFBLK)
-#define	_S_ISREG(m)	(((m) & _S_IFMT) == _S_IFREG)
+#define	_S_ISDIR(m)	((m) & _S_IFDIR)
+#define	_S_ISFIFO(m)	((m) & _S_IFIFO)
+#define	_S_ISCHR(m)	((m) & _S_IFCHR)
+#define	_S_ISBLK(m)	((m) & _S_IFBLK)
+#define	_S_ISREG(m)	((m) & _S_IFREG)
 
 #ifndef _NO_OLDNAMES
 
@@ -83,11 +83,11 @@
 #define	S_IWUSR		_S_IWUSR
 #define	S_IRUSR		_S_IRUSR
 
-#define	S_ISDIR(m)	(((m) & S_IFMT) == S_IFDIR)
-#define	S_ISFIFO(m)	(((m) & S_IFMT) == S_IFIFO)
-#define	S_ISCHR(m)	(((m) & S_IFMT) == S_IFCHR)
-#define	S_ISBLK(m)	(((m) & S_IFMT) == S_IFBLK)
-#define	S_ISREG(m)	(((m) & S_IFMT) == S_IFREG)
+#define	S_ISDIR(m)	((m) & S_IFDIR)
+#define	S_ISFIFO(m)	((m) & S_IFIFO)
+#define	S_ISCHR(m)	((m) & S_IFCHR)
+#define	S_ISBLK(m)	((m) & S_IFBLK)
+#define	S_ISREG(m)	((m) & S_IFREG)
 
 #endif	/* Not _NO_OLDNAMES */
 
@@ -132,21 +132,7 @@ struct stat
 	time_t	st_mtime;	/* Modified time */
 	time_t	st_ctime;	/* Creation time */
 };
-#if defined (__MSVCRT__)
-struct _stati64 {
-    _dev_t st_dev;
-    _ino_t st_ino;
-    unsigned short st_mode;
-    short st_nlink;
-    short st_uid;
-    short st_gid;
-    _dev_t st_rdev;
-    __int64 st_size;
-    time_t st_atime;
-    time_t st_mtime;
-    time_t st_ctime;
-};
-#endif /* __MSVCRT__ */
+
 #define _STAT_DEFINED
 #endif /* _STAT_DEFINED */
 
@@ -158,15 +144,14 @@ int	_fstat (int, struct _stat*);
 int	_chmod (const char*, int);
 int	_stat (const char*, struct _stat*);
 
-#if defined (__MSVCRT__)
-int  _fstati64(int, struct _stati64 *);
-int  _stati64(const char *, struct _stati64 *);
-#if !defined ( _WSTAT_DEFINED) /* also declared in wchar.h */
+#ifndef _WSTAT_DEFINED
+
+/* also declared in wchar.h */
+
 int	_wstat(const wchar_t*, struct _stat*);
-int	_wstati64 (const wchar_t*, struct _stati64*);
+
 #define _WSTAT_DEFINED
 #endif /* _WSTAT_DEFIND */
-#endif /* __MSVCRT__ */
 
 #ifndef	_NO_OLDNAMES
 

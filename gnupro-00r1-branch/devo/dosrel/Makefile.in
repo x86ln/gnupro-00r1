@@ -51,7 +51,7 @@ man9dir = $(mandir)/man9
 infodir = $(prefix)/info
 includedir = $(prefix)/include
 
-VERSION=2.2-gnupro-00r1p1
+VERSION=2.2-gnupro-00r1
 
 SHELL = /bin/sh
 

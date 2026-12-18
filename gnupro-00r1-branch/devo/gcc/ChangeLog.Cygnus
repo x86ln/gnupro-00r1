@@ -1,15 +1,3 @@
-2002-07-26  Jim Wilson  <wilson@redhat.com>
-
-	* c-typeck.c (end_of_array_p, push_init_level, process_init_element):
-	Revert last patch.
-	(pop_init_level): Add check for initialization of zero-length array
-	member in nested context.
-
-2002-06-10  Richard Sandiford  <rsandifo@redhat.com>
-
-	* c-typeck.c (end_of_array_p): New function.
-	(push_init_level, process_init_element): Use it.
-
 2001-07-13  Angela Marie Thomas  <angela@redhat.com>
 
 	* config/i386/cygwin.h (TARGET_DEFAULT): Default to align-double.

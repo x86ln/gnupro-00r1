@@ -1,7 +1,7 @@
 #!/bin/sh
 # mkvers.sh - Make version information for cygwin DLL
 #
-#   Copyright 1998, 1999, 2000, 2001, 2002 Red Hat, Inc.
+#   Copyright 1998, 1999, 2000 Cygnus Solutions.
 #
 # This file is part of Cygwin.
 #
@@ -10,6 +10,7 @@
 # details.
 
 exec 9> version.cc
+trap "rm -f /tmp/version.cc" 1 2 15
 
 #
 # Arg 1 is the name of the version include file
@@ -62,8 +63,7 @@ set -$- ''
 # Output the initial part of version.cc
 #
 cat <<EOF 1>&9
-#include "config.h"
-#include "cygwin_version.h"
+#include <winsup.h>
 
 #define strval(x) #x
 #define str(x) strval(x)
@@ -92,12 +92,10 @@ wv_cvs_tag="$cvs_tag"
 
 #
 # Look in the source directory containing the include/cygwin/version.h
-# and set dir accordingly.
-dir=`echo $dir | sed -e 's%/include/cygwin.*$%%' -e 's%include/cygwin.*$%.%'`
-
-# Look in $dir for a a ".snapshot-date" file.  If one is found then this
-# information will be saved for output to the DLL.
+# file for a ".snapshot-date" file.  If one is found then this information
+# will be saved for output to the DLL.
 #
+dir=`echo $dir | sed -e 's%/include/cygwin.*$%%' -e 's%include/cygwin.*$%.%'`
 if [ -r "$dir/.snapshot-date" ]; then
     read snapshotdate < "$dir/.snapshot-date"
     snapshot="snapshot date
@@ -174,4 +172,4 @@ fi
 
 echo "Version $cygwin_ver"
 set -$- $builddate
-$windres --include-dir $dir/../w32api/include --include-dir $dir/include --define CYGWIN_BUILD_DATE="$1" --define CYGWIN_BUILD_TIME="$2" --define CYGWIN_VERSION='"'"$cygwin_ver"'"' $rcfile winver.o
+exec $windres --include-dir $dir/../w32api/include --include-dir $dir/include --define CYGWIN_BUILD_DATE="$1" --define CYGWIN_BUILD_TIME="$2" --define CYGWIN_VERSION='"'"$cygwin_ver"'"' $rcfile winver.o

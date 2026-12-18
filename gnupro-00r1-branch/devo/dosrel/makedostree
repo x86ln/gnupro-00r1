@@ -21,7 +21,7 @@ srcdir=$5
 srcdemodir=$6
 multilib=$7
 
-RELEASE="gnupro-00r1p1"
+RELEASE="gnupro-00r1"
 
 objdir=`pwd`
 

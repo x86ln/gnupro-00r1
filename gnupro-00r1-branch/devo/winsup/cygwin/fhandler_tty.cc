@@ -1,6 +1,6 @@
 /* fhandler_tty.cc
 
-   Copyright 1997, 1998, 2000, 2001 Red Hat, Inc.
+   Copyright 1997, 1998, 2000 Cygnus Solutions.
 
 This file is part of Cygwin.
 
@@ -8,24 +8,14 @@ This software is a copyrighted work licensed under the terms of the
 Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
 details. */
 
-#include "winsup.h"
 #include <stdio.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <stdlib.h>
 #include <errno.h>
+#include "winsup.h"
 #include <ctype.h>
 #include <limits.h>
-#include "cygerrno.h"
-#include "security.h"
-#include "fhandler.h"
-#include "path.h"
-#include "dtable.h"
-#include "sync.h"
-#include "sigproc.h"
-#include "pinfo.h"
-#include "cygheap.h"
-#include "shared_info.h"
 
 /* Tty master stuff */
 
@@ -35,9 +25,12 @@ static DWORD WINAPI process_input (void *);		// Input queue thread
 static DWORD WINAPI process_output (void *);		// Output queue thread
 static DWORD WINAPI process_ioctl (void *);		// Ioctl requests thread
 
-fhandler_tty_master::fhandler_tty_master (int unit)
-  : fhandler_pty_master (FH_TTYM, unit), console (NULL), hThread (NULL)
+fhandler_tty_master::fhandler_tty_master (const char *name, int unit) :
+	fhandler_pty_master (name, FH_TTYM, unit)
 {
+  set_cb (sizeof *this);
+  console = NULL;
+  hThread = NULL;
 }
 
 int
@@ -59,8 +52,6 @@ fhandler_tty_master::init (int ntty)
   ttynum = ntty;
 
   cygwin_shared->tty[ttynum]->common_init (this);
-
-  inuse = get_ttyp ()->create_inuse (TTY_MASTER_ALIVE);
 
   h = makethread (process_input, NULL, 0, "ttyin");
   if (h == NULL)
@@ -107,7 +98,7 @@ public:
   const char *tname;
 } ostack[100];
 
-static int osi;
+static int osi = 0;
 #endif /*DEBUGGING*/
 
 DWORD
@@ -115,13 +106,13 @@ fhandler_tty_common::__acquire_output_mutex (const char *fn, int ln,
 					   DWORD ms)
 {
   if (strace.active)
-    strace.prntf (_STRACE_TERMIOS, fn, "(%d): tty output_mutex: waiting %d ms", ln, ms);
+    strace.prntf (_STRACE_TERMIOS, "%F (%d): tty output_mutex: waiting %d ms", fn, ln, ms);
   DWORD res = WaitForSingleObject (output_mutex, ms);
   if (res == WAIT_OBJECT_0)
     {
 #ifndef DEBUGGING
       if (strace.active)
-	strace.prntf (_STRACE_TERMIOS, fn, "(%d): tty output_mutex: acquired", ln, res);
+	strace.prntf (_STRACE_TERMIOS, "%F (%d): tty output_mutex: acquired", fn, ln, res);
 #else
       ostack[osi].fn = fn;
       ostack[osi].ln = ln;
@@ -140,16 +131,22 @@ fhandler_tty_common::__release_output_mutex (const char *fn, int ln)
     {
 #ifndef DEBUGGING
       if (strace.active)
-	strace.prntf (_STRACE_TERMIOS, fn, "(%d): tty output_mutex released", ln);
+	strace.prntf (_STRACE_TERMIOS, "%F (%d): tty output_mutex released", fn, ln);
 #else
       if (osi > 0)
 	osi--;
       termios_printf ("released at %s:%d, osi %d", fn, ln, osi);
-      termios_printf ("  for %s:%d (%s)", ostack[osi].fn, ostack[osi].ln, ostack[osi].tname);
+      termios_printf("  for %s:%d (%s)", ostack[osi].fn, ostack[osi].ln, ostack[osi].tname);
       ostack[osi].ln = -ln;
 #endif
     }
 }
+
+#define acquire_output_mutex(ms) \
+  __acquire_output_mutex (__PRETTY_FUNCTION__, __LINE__, ms);
+
+#define release_output_mutex() \
+  __release_output_mutex (__PRETTY_FUNCTION__, __LINE__);
 
 /* Process tty input. */
 
@@ -166,45 +163,24 @@ fhandler_pty_master::doecho (const void *str, DWORD len)
 int
 fhandler_pty_master::accept_input ()
 {
-  DWORD bytes_left, written;
+  DWORD written;
   DWORD n;
-  DWORD rc;
-  char* p;
+  const char dummy[1] = {'X'};
+  const char *buf;
 
-  rc = WaitForSingleObject (input_mutex, INFINITE);
-
-  bytes_left = n = eat_readahead (-1);
-  get_ttyp ()->read_retval = 0;
-  p = rabuf;
+  n = get_ttyp ()->read_retval = eat_readahead (-1);
 
   if (n != 0)
-    {
-      while (bytes_left > 0)
-	{
-	  termios_printf ("about to write %d chars to slave", bytes_left);
-	  rc = WriteFile (get_output_handle (), p, bytes_left, &written, NULL);
-	  if (!rc)
-	    {
-	      debug_printf ("error writing to pipe %E");
-	      break;
-	    }
-	  get_ttyp ()->read_retval += written;
-	  p += written;
-	  bytes_left -= written;
-	  if (bytes_left > 0)
-	    {
-	      debug_printf ("to_slave pipe is full");
-	      SetEvent (input_available_event);
-	      ReleaseMutex (input_mutex);
-	      Sleep (10);
-	      rc = WaitForSingleObject (input_mutex, INFINITE);
-	    }
-	}
-    }
+    buf = rabuf;
   else
-    termios_printf ("sending EOF to slave");
-  SetEvent (input_available_event);
-  ReleaseMutex (input_mutex);
+    {
+      n = 1;
+      buf = dummy;
+      termios_printf ("sending EOF to slave");
+    }
+  termios_printf ("about to write %d chars to slave", n);
+  if (!WriteFile (get_output_handle (), buf, n, &written, NULL))
+      return -1;
   return get_ttyp ()->read_retval;
 }
 
@@ -217,11 +193,11 @@ process_input (void *)
     {
       int nraw = tty_master->console->read ((void *) rawbuf,
 				      (size_t) INP_BUFFER_SIZE);
-      (void) tty_master->line_edit (rawbuf, nraw);
+      tty_master->line_edit (rawbuf, nraw);
     }
 }
 
-bool
+BOOL
 fhandler_pty_master::hit_eof ()
 {
   if (get_ttyp ()->was_opened && !get_ttyp ()->slave_alive ())
@@ -253,11 +229,10 @@ fhandler_pty_master::process_slave_output (char *buf, size_t len, int pktmode_on
     {
       /* We need to return a left over \n character, resulting from
 	 \r\n conversion.  Note that we already checked for FLUSHO and
-	 output_stopped at the time that we read the character, so we
+	 OutputStopped at the time that we read the character, so we
 	 don't check again here.  */
       buf[0] = '\n';
       need_nl = 0;
-      rc = 1;
       goto out;
     }
 
@@ -293,7 +268,7 @@ fhandler_pty_master::process_slave_output (char *buf, size_t len, int pktmode_on
 		break;
 	      if (hit_eof ())
 		goto out;
-	      if (n == 0 && is_nonblocking ())
+	      if (n == 0 && (get_flags () & (O_NONBLOCK | O_NDELAY)) != 0)
 		{
 		  set_errno (EAGAIN);
 		  rc = -1;
@@ -308,12 +283,21 @@ fhandler_pty_master::process_slave_output (char *buf, size_t len, int pktmode_on
 	}
 
       termios_printf ("bytes read %u", n);
-      get_ttyp ()->write_error = 0;
-      if (output_done_event != NULL)
-	SetEvent (output_done_event);
 
       if (get_ttyp ()->ti.c_lflag & FLUSHO)
-	continue;
+	{
+	  get_ttyp ()->write_retval = n;
+	  if (output_done_event != NULL)
+	    SetEvent (output_done_event);
+	  continue;
+	}
+
+      if (get_ttyp ()->OutputStopped)
+	{
+	  termios_printf ("waiting for restart_output_event");
+	  WaitForSingleObject (restart_output_event, INFINITE);
+	  termios_printf ("done waiting for restart_output_event");
+	}
 
       char *optr;
       optr = buf;
@@ -410,7 +394,8 @@ process_output (void *)
 	  ExitThread (0);
 	}
       n = tty_master->console->write ((void *) buf, (size_t) n);
-      tty_master->get_ttyp ()->write_error = n == -1 ? get_errno () : 0;
+      tty_master->get_ttyp ()->write_retval = n == -1 ? -get_errno () : n;
+      SetEvent (tty_master->output_done_event);
     }
 }
 
@@ -434,25 +419,34 @@ process_ioctl (void *)
 /**********************************************************************/
 /* Tty slave stuff */
 
-fhandler_tty_slave::fhandler_tty_slave (int num)
-  : fhandler_tty_common (FH_TTYS, num)
+fhandler_tty_slave::fhandler_tty_slave(int num, const char *name) :
+	fhandler_tty_common (FH_TTYS, name, num)
 {
+  set_cb (sizeof *this);
+  ttynum = num;
+  /* FIXME: This is wasteful.  We should rewrite the set_name path to eliminate the
+     need for double allocates. */
+  unix_path_name_ = (char *) realloc (unix_path_name_, strlen(win32_path_name_) + 1);
+  strcpy (unix_path_name_, win32_path_name_);
+  unix_path_name_[0] = unix_path_name_[4] = '/';
+  debug_printf ("unix '%s', win32 '%s'", unix_path_name_, win32_path_name_);
+  inuse = NULL;
 }
 
-fhandler_tty_slave::fhandler_tty_slave ()
-  : fhandler_tty_common (FH_TTYS, 0)
+fhandler_tty_slave::fhandler_tty_slave(const char *name) :
+	fhandler_tty_common (FH_TTYS, name, 0)
 {
+  set_cb (sizeof *this);
+  inuse = NULL;
 }
 
-/* FIXME: This function needs to close handles when it has
-   a failing condition. */
 int
-fhandler_tty_slave::open (path_conv *, int flags, mode_t)
+fhandler_tty_slave::open (const char *, int flags, mode_t)
 {
   tcinit (cygwin_shared->tty[ttynum]);
 
   attach_tty (ttynum);
-  tc->set_ctty (ttynum, flags);
+  set_ctty (ttynum, flags);
 
   set_flags (flags);
   /* Create synchronisation events */
@@ -466,22 +460,9 @@ fhandler_tty_slave::open (path_conv *, int flags, mode_t)
   __small_sprintf (buf, OUTPUT_DONE_EVENT, ttynum);
   output_done_event = OpenEvent (EVENT_ALL_ACCESS, TRUE, buf);
 
-  if (!(output_mutex = get_ttyp ()->open_output_mutex ()))
+  if (!(output_mutex = get_ttyp()->open_output_mutex (TRUE)))
     {
       termios_printf ("open output mutex failed, %E");
-      __seterrno ();
-      return 0;
-    }
-  if (!(input_mutex = get_ttyp ()->open_input_mutex ()))
-    {
-      termios_printf ("open input mutex failed, %E");
-      __seterrno ();
-      return 0;
-    }
-  __small_sprintf (buf, INPUT_AVAILABLE_EVENT, ttynum);
-  if (!(input_available_event = OpenEvent (EVENT_ALL_ACCESS, TRUE, buf)))
-    {
-      termios_printf ("open input event failed, %E");
       __seterrno ();
       return 0;
     }
@@ -514,7 +495,7 @@ fhandler_tty_slave::open (path_conv *, int flags, mode_t)
 				     get_ttyp ()->master_pid);
   if (tty_owner == NULL)
     {
-      termios_printf ("can't open tty (%d) handle process %d",
+      termios_printf ("can't open tty(%d) handle process %d",
 		      ttynum, get_ttyp ()->master_pid);
       __seterrno ();
       return 0;
@@ -529,7 +510,6 @@ fhandler_tty_slave::open (path_conv *, int flags, mode_t)
       return 0;
     }
   set_io_handle (nh);
-  ProtectHandle1 (nh, from_pty);
   termios_printf ("duplicated from_master %p->%p from tty_owner %p",
 		  get_ttyp ()->from_master, nh, tty_owner);
   if (!DuplicateHandle (tty_owner, get_ttyp ()->to_master, hMainProc, &nh, 0, TRUE,
@@ -540,11 +520,9 @@ fhandler_tty_slave::open (path_conv *, int flags, mode_t)
       return 0;
     }
   set_output_handle (nh);
-  ProtectHandle1 (nh, to_pty);
   CloseHandle (tty_owner);
 
-  set_open_status ();
-  termios_printf ("tty%d opened", ttynum);
+  termios_printf("tty%d opened", ttynum);
 
   return 1;
 }
@@ -570,7 +548,7 @@ fhandler_tty_slave::write (const void *ptr, size_t len)
 {
   DWORD n, towrite = len;
 
-  termios_printf ("tty%d, write(%x, %d)", ttynum, ptr, len);
+  termios_printf("tty%d, write(%x, %d)", ttynum, ptr, len);
 
   acquire_output_mutex (INFINITE);
 
@@ -581,29 +559,11 @@ fhandler_tty_slave::write (const void *ptr, size_t len)
       ptr = (char *) ptr + n;
       len -= n;
 
-      /* Previous write may have set write_error to != 0.  Check it here.
-	 This is less than optimal, but the alternative slows down tty
-	 writes enormously. */
-      if (get_ttyp ()->write_error)
-	{
-	  set_errno (get_ttyp ()->write_error);
-	  towrite = (DWORD) -1;
-	  break;
-	}
-
       if (WriteFile (get_output_handle (), buf, n, &n, NULL) == FALSE)
 	{
-	  DWORD err = GetLastError ();
 	  termios_printf ("WriteFile failed, %E");
-	  switch (err)
-	    {
-	    case ERROR_NO_DATA:
-	      err = ERROR_IO_DEVICE;
-	    default:
-	      __seterrno_from_win_error (err);
-	    }
-	  _raise (SIGHUP);		/* FIXME: Should this be SIGTTOU? */
 	  towrite = (DWORD) -1;
+	  _raise (SIGHUP);		/* FIXME: Should this be SIGTTOU? */
 	  break;
 	}
 
@@ -612,115 +572,50 @@ fhandler_tty_slave::write (const void *ptr, size_t len)
 	  DWORD rc;
 	  DWORD x = n * 1000;
 	  rc = WaitForSingleObject (output_done_event, x);
-	  termios_printf ("waited %d ms for output_done_event, WFSO %d", x, rc);
+	  termios_printf("waited %d ms for output_done_event, WFSO %d", x, rc);
+	}
+
+      if (get_ttyp ()->write_retval < 0)
+	{
+	  set_errno (-get_ttyp ()->write_retval);
+	  towrite = (DWORD) -1;
+	  break;
 	}
     }
   release_output_mutex ();
   return towrite;
 }
 
-int __stdcall
+int
 fhandler_tty_slave::read (void *ptr, size_t len)
 {
   DWORD n;
   int totalread = 0;
   int vmin = INT_MAX;
   int vtime = 0;	/* Initialized to prevent -Wuninitialized warning */
-  size_t readlen;
-  DWORD bytes_in_pipe;
   char buf[INP_BUFFER_SIZE];
-  char peek_buf[INP_BUFFER_SIZE];
-  DWORD time_to_wait;
-  DWORD rc;
-  HANDLE w4[2];
 
-  termios_printf ("read(%x, %d) handle %d", ptr, len, get_handle ());
+  termios_printf("read(%x, %d) handle %d", ptr, len, get_handle ());
 
   if (!(get_ttyp ()->ti.c_lflag & ICANON))
     {
-      vmin = min (INP_BUFFER_SIZE, get_ttyp ()->ti.c_cc[VMIN]);
+      vmin = get_ttyp ()->ti.c_cc[VMIN];
       vtime = get_ttyp ()->ti.c_cc[VTIME];
-      if (vmin < 0) vmin = 0;
-      if (vtime < 0) vtime = 0;
-      if (vmin == 0)
-	time_to_wait = INFINITE;
-      else
-	time_to_wait = (vtime == 0 ? INFINITE : 100 * vtime);
     }
-  else
-    time_to_wait = INFINITE;
-
-  w4[0] = signal_arrived;
-  w4[1] = input_available_event;
 
   while (len)
     {
-      rc = WaitForMultipleObjects (2, w4, FALSE, time_to_wait);
-      if (rc == WAIT_OBJECT_0)
+      size_t readlen = min ((unsigned) vmin, min (len, sizeof (buf)));
+      termios_printf ("reading %d bytes (vtime %d)",
+		      min ((unsigned) vmin, min (len, sizeof (buf))), vtime);
+
+      n = get_readahead_into_buffer (buf, readlen);
+
+      if (!n && ReadFile (get_handle (), buf, readlen, &n, NULL) == FALSE)
 	{
-	  /* if we've received signal after successfully reading some data,
-	     just return all data successfully read */
-	  if (totalread > 0)
-	    break;
-	  set_sig_errno (EINTR);
-	  return -1;
-	}
-      else if (rc == WAIT_FAILED)
-	{
-	  termios_printf ("wait for input event failed, %E");
-	  break;
-	}
-      else if (rc == WAIT_TIMEOUT)
-	break;
-      rc = WaitForSingleObject (input_mutex, 1000);
-      if (rc == WAIT_FAILED)
-	{
-	  termios_printf ("wait for input mutex failed, %E");
-	  break;
-	}
-      else if (rc == WAIT_TIMEOUT)
-	{
-	  termios_printf ("failed to acquire input mutex after input event arrived");
-	  break;
-	}
-      if (!PeekNamedPipe (get_handle (), peek_buf, sizeof(peek_buf), &bytes_in_pipe, NULL, NULL))
-	{
-	  termios_printf ("PeekNamedPipe failed, %E");
+	  termios_printf ("read failed, %E");
 	  _raise (SIGHUP);
-	  bytes_in_pipe = 0;
 	}
-      readlen = min (bytes_in_pipe, min (len, sizeof (buf)));
-      if (readlen)
-	{
-	  termios_printf ("reading %d bytes (vtime %d)", readlen, vtime);
-	  if (ReadFile (get_handle (), buf, readlen, &n, NULL) == FALSE)
-	    {
-	      termios_printf ("read failed, %E");
-	      _raise (SIGHUP);
-	    }
-	  /* MSDN states that 5th prameter can be used to determine total
-	     number of bytes in pipe, but for some reason this number doesn't
-	     change after successful read. So we have to peek into the pipe
-	     again to see if input is still available */
-	  if (!PeekNamedPipe (get_handle (), peek_buf, 1, &bytes_in_pipe, NULL, NULL))
-	    {
-	      termios_printf ("PeekNamedPipe failed, %E");
-	      _raise (SIGHUP);
-	      bytes_in_pipe = 0;
-	    }
-	  if (n)
-	    {
-	      len -= n;
-	      totalread += n;
-	      memcpy (ptr, buf, n);
-	      ptr = (char *) ptr + n;
-	    }
-	}
-
-      if (!bytes_in_pipe)
-	ResetEvent (input_available_event);
-
-      ReleaseMutex (input_mutex);
 
       if (get_ttyp ()->read_retval < 0)	// read error
 	{
@@ -733,28 +628,48 @@ fhandler_tty_slave::read (void *ptr, size_t len)
 	  termios_printf ("saw EOF");
 	  break;
 	}
-      if (get_ttyp ()->ti.c_lflag & ICANON || is_nonblocking ())
+      len -= n;
+      totalread += n;
+      memcpy (ptr, buf, n);
+      ptr = (char *) ptr + n;
+      if (get_ttyp ()->ti.c_lflag & ICANON)
 	break;
-      if (totalread >= vmin && (vmin > 0 || totalread > 0))
+      else if (totalread >= vmin)
 	break;
 
-      /* vmin == 0 && vtime == 0:
-       *   we've already read all input, if any, so return immediately
-       * vmin == 0 && vtime > 0:
-       *   we've waited for input 10*vtime ms in WFSO(input_available_event),
-       *   no matter whether any input arrived, we shouldn't wait any longer,
-       *   so return immediately
-       * vmin > 0 && vtime == 0:
-       *   here, totalread < vmin, so continue waiting until more data
-       *   arrive
-       * vmin > 0 && vtime > 0:
-       *   similar to the previous here, totalread < vmin, and timer
-       *   hadn't expired -- WFSO(input_available_event) != WAIT_TIMEOUT,
-       *   so "restart timer" and wait until more data arrive
-       */
+      if (!PeekNamedPipe (get_handle (), NULL, 0, NULL, &n, NULL))
+	{
+	  termios_printf("PeekNamedPipe failed, %E");
+	  break;
+	}
+      if (n == 0)
+	{
+	  if (get_flags () & (O_NONBLOCK | O_NDELAY))
+	    break;
 
-      if (vmin == 0)
-	break;
+	  /* We can't enter the blocking Readfile as signals will be lost.
+	   * So, poll the pipe for data.
+	   * FIXME: try to avoid polling...
+	   * FIXME: Current EINTR scheme does not take vmin/vtime into account.
+	   */
+	  if (!(get_ttyp ()->ti.c_lflag & ICANON))
+	    {
+	      termios_printf("vmin %d vtime %d", vmin, vtime);
+	      if (vmin == 0 && vtime == 0)
+		return 0;		// min = 0, time = 0
+	      if (vtime == 0)
+		continue;		// min > 0, time = 0
+	      while (vtime--)
+		{
+		  PeekNamedPipe (get_handle (), NULL, 0, NULL, &n, NULL);
+		  if (n)
+		    break;
+		  Sleep(10);
+		}
+	      if (vtime == 0)
+		return totalread;
+	    }
+	}
     }
   termios_printf ("%d=read(%x, %d)", totalread, ptr, len);
   return totalread;
@@ -770,7 +685,6 @@ fhandler_tty_common::dup (fhandler_base *child)
   fts->tcinit (get_ttyp ());
 
   attach_tty (ttynum);
-  tc->set_ctty (ttynum, openflags);
 
   HANDLE nh;
 
@@ -801,32 +715,18 @@ fhandler_tty_common::dup (fhandler_base *child)
       errind = 3;
       goto err;
     }
-  if (!DuplicateHandle (hMainProc, input_available_event, hMainProc,
-			&fts->input_available_event, 0, 1,
-			DUPLICATE_SAME_ACCESS))
-    {
-      errind = 4;
-      goto err;
-    }
   if (!DuplicateHandle (hMainProc, output_mutex, hMainProc,
 			&fts->output_mutex, 0, 1,
 			DUPLICATE_SAME_ACCESS))
     {
-      errind = 5;
-      goto err;
-    }
-  if (!DuplicateHandle (hMainProc, input_mutex, hMainProc,
-			&fts->input_mutex, 0, 1,
-			DUPLICATE_SAME_ACCESS))
-    {
-      errind = 6;
+      errind = 4;
       goto err;
     }
   if (!DuplicateHandle (hMainProc, get_handle (), hMainProc,
 			&nh, 0, 1,
 			DUPLICATE_SAME_ACCESS))
     {
-      errind = 7;
+      errind = 5;
       goto err;
     }
   fts->set_io_handle (nh);
@@ -835,7 +735,7 @@ fhandler_tty_common::dup (fhandler_base *child)
 			&nh, 0, 1,
 			DUPLICATE_SAME_ACCESS))
     {
-      errind = 8;
+      errind = 6;
       goto err;
     }
   fts->set_output_handle (nh);
@@ -846,7 +746,7 @@ fhandler_tty_common::dup (fhandler_base *child)
 			     &fts->inuse, 0, 1,
 			     DUPLICATE_SAME_ACCESS))
     {
-      errind = 9;
+      errind = 7;
       goto err;
     }
   return 0;
@@ -888,8 +788,8 @@ fhandler_tty_slave::ioctl (unsigned int cmd, void *arg)
 	 myself->ctty == ttynum && (get_ttyp ()->ti.c_lflag & TOSTOP))
     {
       /* background process */
-      termios_printf ("bg ioctl pgid %d, tpgid %d, ctty %d",
-		      myself->pgid, get_ttyp ()->getpgid (), myself->ctty);
+      termios_printf("bg ioctl pgid %d, tpgid %d, ctty %d",
+		     myself->pgid, get_ttyp ()->getpgid (), myself->ctty);
       _raise (SIGTTOU);
     }
 
@@ -899,7 +799,10 @@ fhandler_tty_slave::ioctl (unsigned int cmd, void *arg)
     case TIOCSWINSZ:
       break;
     case FIONBIO:
-      set_nonblocking (*(int *) arg);
+      if (* (int *) arg)
+	set_flags (get_flags () | O_NONBLOCK);
+      else
+	set_flags (get_flags () & ~O_NONBLOCK);
       goto out;
     default:
       set_errno (EINVAL);
@@ -941,13 +844,19 @@ out:
 /*******************************************************
  fhandler_pty_master
 */
-fhandler_pty_master::fhandler_pty_master (DWORD devtype, int unit)
-  : fhandler_tty_common (devtype, unit)
+fhandler_pty_master::fhandler_pty_master (const char *name, DWORD devtype, int unit) :
+	fhandler_tty_common (devtype, name, unit)
 {
+  set_cb (sizeof *this);
+  ioctl_request_event = NULL;
+  ioctl_done_event = NULL;
+  restart_output_event = NULL;
+  pktmode = need_nl = 0;
+  inuse = NULL;
 }
 
 int
-fhandler_pty_master::open (path_conv *, int flags, mode_t)
+fhandler_pty_master::open (const char *, int flags, mode_t)
 {
   ttynum = cygwin_shared->tty.allocate_tty (0);
   if (ttynum < 0)
@@ -956,7 +865,6 @@ fhandler_pty_master::open (path_conv *, int flags, mode_t)
   cygwin_shared->tty[ttynum]->common_init (this);
   inuse = get_ttyp ()->create_inuse (TTY_MASTER_ALIVE);
   set_flags (flags);
-  set_open_status ();
 
   termios_printf ("opened pty master tty%d<%p>", ttynum, this);
   return 1;
@@ -971,29 +879,19 @@ fhandler_tty_common::close ()
     termios_printf ("CloseHandle (ioctl_done_event), %E");
   if (ioctl_request_event && !CloseHandle (ioctl_request_event))
     termios_printf ("CloseHandle (ioctl_request_event), %E");
+  if (restart_output_event && !CloseHandle (restart_output_event))
+    termios_printf ("CloseHandle (restart_output_event), %E");
   if (inuse && !CloseHandle (inuse))
     termios_printf ("CloseHandle (inuse), %E");
   if (!ForceCloseHandle (output_mutex))
     termios_printf ("CloseHandle (output_mutex<%p>), %E", output_mutex);
-  if (!ForceCloseHandle (input_mutex))
-    termios_printf ("CloseHandle (input_mutex<%p>), %E", input_mutex);
-
-  /* Send EOF to slaves if master side is closed */
-  if (!get_ttyp ()->master_alive ())
-    {
-      termios_printf ("no more masters left. sending EOF" );
-      SetEvent (input_available_event);
-    }
-
-  if (!ForceCloseHandle (input_available_event))
-    termios_printf ("CloseHandle (input_available_event<%p>), %E", input_available_event);
-  if (!ForceCloseHandle1 (get_handle (), from_pty))
+  if (!CloseHandle (get_handle ()))
     termios_printf ("CloseHandle (get_handle ()<%p>), %E", get_handle ());
-  if (!ForceCloseHandle1 (get_output_handle (), to_pty))
+  if (!CloseHandle (get_output_handle ()))
     termios_printf ("CloseHandle (get_output_handle ()<%p>), %E", get_output_handle ());
 
   inuse = NULL;
-  termios_printf ("tty%d <%p,%p> closed", ttynum, get_handle (), get_output_handle ());
+  termios_printf ("tty%d closed", ttynum);
   return 0;
 }
 
@@ -1009,12 +907,10 @@ fhandler_pty_master::close ()
   if (!get_ttyp ()->master_alive ())
     {
       termios_printf ("freeing tty%d (%d)", ttynum, get_ttyp ()->ntty);
-#if 0
       if (get_ttyp ()->to_slave)
-	ForceCloseHandle1 (get_ttyp ()->to_slave, to_slave);
+	CloseHandle (get_ttyp ()->to_slave);
       if (get_ttyp ()->from_slave)
-	ForceCloseHandle1 (get_ttyp ()->from_slave, from_slave);
-#endif
+	CloseHandle (get_ttyp ()->from_slave);
       if (get_ttyp ()->from_master)
 	CloseHandle (get_ttyp ()->from_master);
       if (get_ttyp ()->to_master)
@@ -1028,14 +924,19 @@ fhandler_pty_master::close ()
 int
 fhandler_pty_master::write (const void *ptr, size_t len)
 {
-  (void) line_edit ((char *) ptr, len);
+  line_edit ((char *) ptr, len);
   return len;
 }
 
-int __stdcall
+int
 fhandler_pty_master::read (void *ptr, size_t len)
 {
-  return process_slave_output ((char *) ptr, len, pktmode);
+  int x = process_slave_output ((char *) ptr, len, pktmode);
+
+  if (output_done_event != NULL)
+    SetEvent (output_done_event);
+
+  return x;
 }
 
 int
@@ -1074,7 +975,10 @@ fhandler_pty_master::ioctl (unsigned int cmd, void *arg)
 	_kill (-get_ttyp ()->getpgid (), SIGWINCH);
 	break;
       case FIONBIO:
-	set_nonblocking (*(int *) arg);
+	if (* (int *) arg)
+	  set_flags (get_flags () | O_NONBLOCK);
+	else
+	  set_flags (get_flags () & ~O_NONBLOCK);
 	break;
       default:
 	set_errno (EINVAL);
@@ -1095,15 +999,7 @@ fhandler_pty_master::ptsname (void)
 void
 fhandler_tty_common::set_close_on_exec (int val)
 {
-#ifndef DEBUGGING
   this->fhandler_base::set_close_on_exec (val);
-#else
-  /* FIXME: This is a duplication from fhandler_base::set_close_on_exec.
-     It is here because we need to specify the "from_pty" stuff here or
-     we'll get warnings from ForceCloseHandle when debugging. */
-  set_inheritance (get_io_handle (), val);
-  set_close_on_exec_flag (val);
-#endif
   if (output_done_event)
     set_inheritance (output_done_event, val);
   if (ioctl_request_event)
@@ -1112,16 +1008,14 @@ fhandler_tty_common::set_close_on_exec (int val)
     set_inheritance (ioctl_done_event, val);
   if (inuse)
     set_inheritance (inuse, val);
-  set_inheritance (output_mutex, val);
-  set_inheritance (input_mutex, val);
-  set_inheritance (input_available_event, val);
+  set_inheritance (output_mutex, val, "output_mutex");
   set_inheritance (output_handle, val);
 }
 
 void
 fhandler_tty_common::fixup_after_fork (HANDLE parent)
 {
-  this->fhandler_termios::fixup_after_fork (parent);
+  this->fhandler_base::fixup_after_fork (parent);
   if (output_done_event)
     fork_fixup (parent, output_done_event, "output_done_event");
   if (ioctl_request_event)
@@ -1129,11 +1023,11 @@ fhandler_tty_common::fixup_after_fork (HANDLE parent)
   if (ioctl_done_event)
     fork_fixup (parent, ioctl_done_event, "ioctl_done_event");
   if (output_mutex)
-    fork_fixup (parent, output_mutex, "output_mutex");
-  if (input_mutex)
-    fork_fixup (parent, input_mutex, "input_mutex");
-  if (input_available_event)
-    fork_fixup (parent, input_available_event, "input_available_event");
+    {
+      fork_fixup (parent, output_mutex, "output_mutex");
+      ProtectHandle (output_mutex);
+    }
+  fork_fixup (parent, output_handle, "output_handle");
   fork_fixup (parent, inuse, "inuse");
 }
 
@@ -1141,15 +1035,22 @@ void
 fhandler_pty_master::set_close_on_exec (int val)
 {
   this->fhandler_tty_common::set_close_on_exec (val);
+  set_inheritance (restart_output_event, val);
 
   /* FIXME: There is a console handle leak here. */
   if (get_ttyp ()->master_pid == GetCurrentProcessId ())
     {
       get_ttyp ()->from_slave = get_handle ();
       get_ttyp ()->to_slave = get_output_handle ();
-      termios_printf ("from_slave %p, to_slave %p", get_handle (),
-		      get_output_handle ());
     }
+}
+
+void
+fhandler_pty_master::fixup_after_fork (HANDLE child)
+{
+  this->fhandler_tty_common::fixup_after_fork (child);
+  if (restart_output_event)
+    fork_fixup (child, restart_output_event, "restart_output_event");
 }
 
 void
@@ -1159,18 +1060,20 @@ fhandler_tty_master::fixup_after_fork (HANDLE child)
   console->fixup_after_fork (child);
 }
 
-void
-fhandler_tty_master::fixup_after_exec (HANDLE)
+int
+fhandler_tty_master::de_linearize (const char *buf, const char *unix_name,
+				   const char *win32_name)
 {
+  int res = fhandler_base::de_linearize (buf, unix_name, win32_name);
   console->close ();
   init_console ();
-  return;
+  return res;
 }
 
 int
 fhandler_tty_master::init_console ()
 {
-  console = (fhandler_console *) cygheap->fdtab.build_fhandler (-1, FH_CONSOLE, "/dev/ttym");
+  console = (fhandler_console *) dtable.build_fhandler (-1, FH_CONSOLE, "/dev/ttym");
   if (console == NULL)
     return -1;
 

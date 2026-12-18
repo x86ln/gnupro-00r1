@@ -1,6 +1,6 @@
 /* uname.cc
 
-   Copyright 1996, 1997, 1998, 1999, 2000, 2001 Red Hat, Inc.
+   Copyright 1996, 1997, 1998, 1999, 2000 Cygnus Solutions.
    Written by Steve Chamberlain of Cygnus Support, sac@cygnus.com
    Rewritten by Geoffrey Noer of Cygnus Solutions, noer@cygnus.com
 
@@ -10,10 +10,9 @@ This software is a copyrighted work licensed under the terms of the
 Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
 details. */
 
-#include "winsup.h"
 #include <stdio.h>
 #include <sys/utsname.h>
-#include "cygwin_version.h"
+#include "winsup.h"
 
 /* uname: POSIX 4.4.1.1 */
 extern "C" int
@@ -21,14 +20,11 @@ uname (struct utsname *name)
 {
   DWORD len;
   SYSTEM_INFO sysinfo;
-
-  if (check_null_invalid_struct_errno (name))
-    return -1;
-
+  extern char osname[];
   char *snp = strstr  (cygwin_version.dll_build_date, "SNP");
 
   memset (name, 0, sizeof (*name));
-  __small_sprintf (name->sysname, "CYGWIN_%s", wincap.osname ());
+  __small_sprintf (name->sysname, "CYGWIN_%s", osname);
 
   GetSystemInfo (&sysinfo);
 
@@ -56,25 +52,28 @@ uname (struct utsname *name)
   switch (sysinfo.wProcessorArchitecture)
     {
       case PROCESSOR_ARCHITECTURE_INTEL:
-	unsigned int ptype;
-	if (wincap.has_valid_processorlevel ())
+	/* But which of the x86 chips are we? */
+	/* Default to i386 if the specific chip cannot be determined */
+	switch (os_being_run)
 	  {
-	    if (sysinfo.wProcessorLevel < 3) /* Shouldn't happen. */
-	      ptype = 3;
-	    else if (sysinfo.wProcessorLevel > 9) /* P4 */
-	      ptype = 6;
-	    else
-	      ptype = sysinfo.wProcessorLevel;
+	    case win95:
+	    case win98:
+	      /* dwProcessorType only valid in Windows 95 */
+	      if ((sysinfo.dwProcessorType == PROCESSOR_INTEL_386) ||
+		  (sysinfo.dwProcessorType == PROCESSOR_INTEL_486) ||
+		  (sysinfo.dwProcessorType == PROCESSOR_INTEL_PENTIUM))
+		__small_sprintf (name->machine, "i%d", sysinfo.dwProcessorType);
+	      else
+		strcpy (name->machine, "i386");
+	      break;
+	    case winNT:
+	      /* wProcessorLevel only valid in Windows NT */
+	      __small_sprintf (name->machine, "i%d86", sysinfo.wProcessorLevel);
+	      break;
+	    default:
+	      strcpy (name->machine, "i386");
+	      break;
 	  }
-	else
-	  {
-	    if (sysinfo.dwProcessorType == PROCESSOR_INTEL_386 ||
-	        sysinfo.dwProcessorType == PROCESSOR_INTEL_486)
-	      ptype = sysinfo.dwProcessorType / 100;
-	    else
-	      ptype = PROCESSOR_INTEL_PENTIUM / 100;
-	  }
-	__small_sprintf (name->machine, "i%d86", ptype);
 	break;
       case PROCESSOR_ARCHITECTURE_ALPHA:
 	strcpy (name->machine, "alpha");

@@ -1,5 +1,5 @@
 # -*- Makefile -*- for winsup/doc
-# Copyright (c) 1998-2000,2001 Red Hat, Inc.
+# Copyright (c) 1998-2000 Cygnus Solutions.
 #
 # This file is part of Cygwin.
 #
@@ -29,7 +29,7 @@ TEXI2HTML:=texi2html
 
 include $(srcdir)/../Makefile.common
 
-TOCLEAN:=faq.txt ./*.html readme.txt doctool.o doctool \
+TOCLEAN:=faq.txt *.html readme.txt doctool.o doctool \
 	 cygwin-ug.sgml cygwin-ug-net.sgml
 
 .SUFFIXES:
@@ -39,7 +39,6 @@ all : \
 	cygwin-ug/cygwin-ug.html \
 	cygwin-ug-net/cygwin-ug-net.html \
 	cygwin-api-int/cygwin-api-int.html \
-	cygwin-api/cygwin-api.html \
 	$(DOC) \
 	$(HTMLDOC)
 
@@ -88,26 +87,25 @@ cygwin-api-int.sgml : cygwin-api.in.sgml ./doctool Makefile
 	-ps2pdf $< $@
 
 %.info: %.texinfo
-	-$(MAKEINFO) -I $(srcdir) $<
+	-$(MAKEINFO) -I$(srcdir) $<
 
 %.txt: %.texinfo
-	-$(MAKEINFO) -I $(srcdir) $<
+	-$(MAKEINFO) -I$(srcdir) $<
 
 %.html: %.texinfo
-	-$(TEXI2HTML) -I $(srcdir) $<
+	-$(TEXI2HTML) -I$(srcdir) $<
 
 readme.txt: $(srcdir)/readme.texinfo $(srcdir)/*.texinfo
 	-$(MAKEINFO) -I$(srcdir) --no-split --no-headers $< -o - |\
 	sed '/^Concept Index/,$$d' > $@
 
 faq.html: $(srcdir)/faq.texinfo $(srcdir)/*.texinfo
-	-rm -f faq_toc.html; \
-	for i in $(srcdir)/*.texinfo ; do \
+	-for i in $(srcdir)/*.texinfo ; do \
 		sed < $$i -e 's?@file{\([fth]*p://[^}]*\)}?@strong{<A HREF="\1">\1</A>}?' \
 	    -e 's?\([.+a-zA-Z0-9-]*@@[.a-zA-Z0-9-]*[a-zA-Z0-9]\)?<A HREF="mailto:\1">\1</A>?' >./`basename $$i` ; done; \
-	$(TEXI2HTML) -split_chapter ./faq.texinfo; \
+	$(TEXI2HTML) -split_chapter  -v ./faq.texinfo; \
 	rm -f *.texinfo; \
-	[ -r faq_toc.html ] && mv faq_toc.html faq.html; exit 0
+	cp faq_toc.html faq.html
 
 TBFILES = cygwin-ug-net.dvi cygwin-ug-net.rtf cygwin-ug-net.ps \
 	  cygwin-ug-net.pdf cygwin-ug-net.sgml \
@@ -116,6 +114,6 @@ TBFILES = cygwin-ug-net.dvi cygwin-ug-net.rtf cygwin-ug-net.ps \
 TBDIRS = cygwin-ug-net cygwin-api
 TBDEPS = cygwin-ug-net/cygwin-ug-net.html cygwin-api/cygwin-api.html
 
-tarball : cygwin-docs.tar.bz2
-cygwin-docs.tar.bz2 : $(TBFILES) $(TBDEPS)
-	find $(TBFILES) $(TBDIRS) \! -type d | sort | tar -T - -cf -  | bzip2 > cygwin-docs.tar.bz2
+tarball : cygwin-docs.tar.gz
+cygwin-docs.tar.gz : $(TBFILES) $(TBDEPS)
+	tar cf - $(TBFILES) $(TBDIRS) | gzip -9 > cygwin-docs.tar.gz

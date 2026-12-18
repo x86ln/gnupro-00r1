@@ -1,6 +1,6 @@
 /* strace.cc: system/windows tracing
 
-   Copyright 1996, 1997, 1998, 1999, 2000, 2001 Red Hat, Inc.
+   Copyright 1996, 1997, 1998, 1999, 2000 Cygnus Solutions.
 
 This file is part of Cygwin.
 
@@ -8,57 +8,29 @@ This software is a copyrighted work licensed under the terms of the
 Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
 details. */
 
-#include "winsup.h"
 #include <stdlib.h>
 #include <time.h>
+#include "winsup.h"
 #include <wingdi.h>
 #include <winuser.h>
-#include <ctype.h>
-#include "sync.h"
-#include "sigproc.h"
-#include "pinfo.h"
-#include "perprocess.h"
-#include "cygwin_version.h"
 
 #define PROTECT(x) x[sizeof(x)-1] = 0
 #define CHECK(x) if (x[sizeof(x)-1] != 0) { small_printf("array bound exceeded %d\n", __LINE__); ExitProcess(1); }
 
-class NO_COPY strace strace;
+
+class strace NO_COPY strace;
 
 /* 'twould be nice to declare this in winsup.h but winsup.h doesn't require
    stdarg.h, so we declare it here instead. */
 
 #ifndef NOSTRACE
 
-void
-strace::hello()
-{
-  char buf[30];
-  __small_sprintf (buf, "cYg%8x %x", _STRACE_INTERFACE_ACTIVATE_ADDR, &active);
-  OutputDebugString (buf);
-
-  if (active)
-    {
-      prntf (1, NULL, "**********************************************");
-      prntf (1, NULL, "Program name: %s (%d)", myself->progname, myself->pid);
-      prntf (1, NULL, "App version:  %d.%d, api: %d.%d",
-	     user_data->dll_major, user_data->dll_minor,
-	     user_data->api_major, user_data->api_minor);
-      prntf (1, NULL, "DLL version:  %d.%d, api: %d.%d",
-	     cygwin_version.dll_major, cygwin_version.dll_minor,
-	     cygwin_version.api_major, cygwin_version.api_minor);
-      prntf (1, NULL, "DLL build:    %s", cygwin_version.dll_build_date);
-      prntf (1, NULL, "OS version:   Windows %s", wincap.osname ());
-      prntf (1, NULL, "**********************************************");
-    }
-}
-
 int
 strace::microseconds()
 {
-  static NO_COPY int first_microsec = 0;
-  static NO_COPY long long hires_frequency = 0;
-  static NO_COPY int hires_initted = 0;
+  static int first_microsec = 0;
+  static long long hires_frequency = 0;
+  static int hires_initted = 0;
 
   int microsec;
 
@@ -87,52 +59,15 @@ strace::microseconds()
   return microsec - first_microsec;
 }
 
-static int __stdcall
-getfunc (char *in_dst, const char *func)
-{
-  const char *p;
-  const char *pe;
-  char *dst = in_dst;
-  for (p = func; (pe = strchr (p, '(')); p = pe + 1)
-    if (isalnum ((int)pe[-1]) || pe[-1] == '_')
-      break;
-    else if (isspace((int)pe[-1]))
-      {
-	pe--;
-	break;
-      }
-  if (!pe)
-    pe = strchr (func, '\0');
-  for (p = pe; p > func; p--)
-    if (p != pe && *p == ' ')
-      {
-	p++;
-	break;
-      }
-  if (*p == '*')
-    p++;
-  while (p < pe)
-    *dst++ = *p++;
-
-  *dst++ = ':';
-  *dst++ = ' ';
-  *dst = '\0';
-
-  return dst - in_dst;
-}
-
-extern "C" char *__progname;
-
 /* sprintf analog for use by output routines. */
 int
-strace::vsprntf (char *buf, const char *func, const char *infmt, va_list ap)
+strace::vsprntf (char *buf, const char *infmt, va_list ap)
 {
   int count;
   char fmt[80];
-  static NO_COPY int nonewline = FALSE;
+  static int nonewline = FALSE;
   DWORD err = GetLastError ();
   const char *tn = threadname (0);
-  char *pn = __progname ?: myself->progname;
 
   int microsec = microseconds ();
   lmicrosec = microsec;
@@ -140,28 +75,28 @@ strace::vsprntf (char *buf, const char *func, const char *infmt, va_list ap)
   __small_sprintf (fmt, "%7d [%s] %s ", microsec, tn, "%s %d%s");
 
   SetLastError (err);
-
   if (nonewline)
-    count = 0;
+    {
+      count = 0;
+      if (strncmp (infmt, "%F: ", 4) == 0)
+	{
+	  infmt += 4;
+	  (void) va_arg (ap, char *);
+	}
+    }
   else
     {
-      char *p, progname[MAX_PATH + 1];
-      if (!pn)
-	p = (char *) "*** unknown ***";
-      else if ((p = strrchr (pn, '\\')) != NULL)
-	p++;
-      else if ((p = strrchr (pn, '/')) != NULL)
+      char *p, progname[sizeof (myself->progname)];
+      if ((p = strrchr (myself->progname, '\\')) != NULL)
 	p++;
       else
-	p = pn;
+	p = myself->progname;
       strcpy (progname, p);
-      if ((p = strrchr (progname, '.')) != NULL && strcasematch (p, ".exe"))
+      if ((p = strrchr (progname, '.')) != NULL)
 	*p = '\000';
       p = progname;
-      count = __small_sprintf (buf, fmt, p && *p ? p : "?", myself->pid,
-			       execing ? "!" : "");
-      if (func)
-	count += getfunc (buf + count, func);
+      count = __small_sprintf (buf, fmt, p && *p ? p : "?",
+			       myself->pid, hExeced ? "!" : "");
     }
 
   count += __small_vsprintf (buf + count, infmt, ap);
@@ -200,61 +135,39 @@ strace::write (unsigned category, const char *buf, int count)
   __small_sprintf (outbuf, "cYg%08x", strlen (outstuff) + 1);
   outstuff[-1] = ' ';
   OutputDebugString (outbuf);
-#undef outstuff
-#undef PREFIX
 }
 
 /* Printf function used when tracing system calls.
    Warning: DO NOT SET ERRNO HERE! */
 
 void
-strace::vprntf (unsigned category, const char *func, const char *fmt, va_list ap)
+strace::prntf (unsigned category, const char *fmt,...)
 {
   DWORD err = GetLastError ();
-  int count;
-  char buf[10000];
-
-  PROTECT(buf);
-  SetLastError (err);
-
-  count = this->vsprntf (buf, func, fmt, ap);
-  CHECK(buf);
-  if (category & _STRACE_SYSTEM)
-    {
-      DWORD done;
-      WriteFile (GetStdHandle (STD_ERROR_HANDLE), buf, count, &done, 0);
-      FlushFileBuffers (GetStdHandle (STD_ERROR_HANDLE));
-    }
-
-#ifndef NOSTRACE
   if (active)
-    this->write (category, buf, count);
-#endif
+    {
+      int count;
+      va_list ap;
+      char buf[10000];
+
+      PROTECT(buf);
+      va_start (ap, fmt);
+      SetLastError (err);
+      count = this->vsprntf (buf, fmt, ap);
+      va_end (ap);
+      CHECK(buf);
+
+      this->write (category, buf, count);
+    }
   SetLastError (err);
 }
 
-void
-strace::prntf (unsigned category, const char *func, const char *fmt, ...)
+void __stdcall
+mark (const char *, int)
 {
-  va_list ap;
-
-  va_start (ap, fmt);
-  this->vprntf (category, func, fmt, ap);
 }
 
-extern "C" void
-strace_printf (unsigned category, const char *func, const char *fmt, ...)
-{
-  va_list ap;
-
-  if ((category & _STRACE_SYSTEM) || strace.active)
-    {
-      va_start (ap, fmt);
-      strace.vprntf (category, func, fmt, ap);
-    }
-}
-
-static NO_COPY struct tab
+static const struct tab
 {
   int v;
   const char *n;
@@ -423,11 +336,42 @@ strace::wm (int message, int word, int lon)
 	{
 	  if (ta[i].v == message)
 	    {
-	      this->prntf (_STRACE_WM, NULL, "wndproc %d %s %d %d", message, ta[i].n, word, lon);
+	      this->prntf (_STRACE_WM, "wndproc %d %s %d %d", message, ta[i].n, word, lon);
 	      return;
 	    }
 	}
-      this->prntf (_STRACE_WM, NULL, "wndproc %d unknown  %d %d", message, word, lon);
+      this->prntf (_STRACE_WM, "wndproc %d unknown  %d %d", message, word, lon);
     }
+}
+
+/* Print a message on stderr (bypassing anything that could prevent the
+   message from being printed, for example a buggy or corrupted stdio).
+   This is used, for example, to print diagnostics of fatal errors.  */
+
+void
+__system_printf (const char *fmt,...)
+{
+  char buf[6000];
+  va_list ap;
+  int count;
+
+  PROTECT (buf);
+  va_start (ap, fmt);
+  count = strace.vsprntf (buf, fmt, ap);
+  va_end (ap);
+  CHECK (buf);
+
+  DWORD done;
+  WriteFile (GetStdHandle (STD_ERROR_HANDLE), buf, count, &done, 0);
+  FlushFileBuffers (GetStdHandle (STD_ERROR_HANDLE));
+
+#ifndef NOSTRACE
+  if (strace.active)
+    strace.write (1, buf, count);
+#endif
+
+#ifdef DEBUGGING
+//  try_to_debug ();
+#endif
 }
 #endif /*NOSTRACE*/

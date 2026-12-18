@@ -2523,10 +2523,6 @@ install-common: native installdirs $(EXTRA_PARTS) lang.install-common
 	    $(INSTALL_PROGRAM) $(srcdir)/fixproto $(gcc_tooldir)/install-tools/fixproto ; \
 	    $(INSTALL_PROGRAM) fixproto-defines $(gcc_tooldir)/install-tools/fixproto-defines ; \
 	  else true; fi; \
-	  if [ -f fixinc/fixincl ] ; then \
-	    if [ -d $(gcc_tooldir)/install-tools/fixinc ] ; then true ; else mkdir $(gcc_tooldir)/install-tools/fixinc ; fi ; \
-	    $(INSTALL_PROGRAM) fixinc/fixincl $(gcc_tooldir)/install-tools/fixinc/fixincl ; \
-	  else true; fi; \
 	fi
 # END CYGNUS LOCAL
 	$(INSTALL_PROGRAM) gccbug $(bindir)/$(GCCBUG_INSTALL_NAME)

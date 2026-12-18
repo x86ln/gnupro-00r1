@@ -4,7 +4,7 @@
    which is intended to operate similarly to a mutex but attempts to
    avoid making expensive calls to the kernel.
 
-   Copyright 2000, 2001 Red Hat, Inc.
+   Copyright 2000 Cygnus Solutions.
 
    Written by Christopher Faylor <cgf@cygnus.com>
 
@@ -14,14 +14,12 @@ This software is a copyrighted work licensed under the terms of the
 Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
 details. */
 
-#include "winsup.h"
 #include <stdlib.h>
 #include <time.h>
 #include <sys/wait.h>
 #include <errno.h>
 #include <stdlib.h>
-#include "sync.h"
-#include "security.h"
+#include "winsup.h"
 
 muto NO_COPY muto_start;
 
@@ -47,7 +45,7 @@ muto::~muto ()
     release ();
 
   HANDLE h = bruteforce;
-  bruteforce = NULL;
+  h = NULL;
   /* Just need to close the event handle */
   if (h)
     CloseHandle (h);
@@ -82,12 +80,12 @@ muto::acquire (DWORD ms)
 	 case, it is possible for a thread which is going to wait for bruteforce
 	 to wake up immediately.  It will then attempt to grab sync but will fail
 	 and go back to waiting.  */
-      if (tid != this_tid && (was_waiting || InterlockedExchange (&sync, 1) != 0))
+      while (tid != this_tid && (was_waiting || InterlockedExchange (&sync, 1) != 0))
 	{
 	  switch (WaitForSingleObject (bruteforce, ms))
 	      {
 	      case WAIT_OBJECT_0:
-		goto gotit;
+		was_waiting = 0;
 		break;
 	      default:
 		InterlockedDecrement (&waiters);
@@ -96,7 +94,6 @@ muto::acquire (DWORD ms)
 	}
     }
 
-gotit:
   tid = this_tid;	/* register this thread. */
   return ++visits;	/* Increment visit count. */
 }
@@ -117,7 +114,7 @@ muto::release ()
   if (!--visits)
     {
       tid = 0;		/* We were the last unlocker. */
-      (void) InterlockedExchange (&sync, 0); /* Reset trigger. */
+      InterlockedExchange (&sync, 0); /* Reset trigger. */
       /* This thread had incremented waiters but had never decremented it.
 	 Decrement it now.  If it is >= 0 then there are possibly other
 	 threads waiting for the lock, so trigger bruteforce. */

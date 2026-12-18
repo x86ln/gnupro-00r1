@@ -1,6 +1,6 @@
 /* scandir.cc
 
-   Copyright 1998, 1999, 2000, 2001 Red Hat, Inc.
+   Copyright 1998 Cygnus Solutions.
 
    Written by Corinna Vinschen <corinna.vinschen@cityweb.de>
 
@@ -10,19 +10,14 @@
    Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
    details. */
 
-#include "winsup.h"
 #include <dirent.h>
 #include <stdlib.h>
+#include <string.h>
 #include <errno.h>
-#include "cygerrno.h"
+#include "winsup.h"
 
-extern "C" int
-alphasort (const struct dirent **a, const struct dirent **b)
-{
-  return strcoll ((*a)->d_name, (*b)->d_name);
-}
-
-extern "C" int
+extern "C"
+int
 scandir (const char *dir,
 	 struct dirent ***namelist,
 	 int (*select) (const struct dirent *),
@@ -38,8 +33,6 @@ scandir (const char *dir,
 
   int prior_errno = get_errno ();
   set_errno (0);
-  if (!compar)
-    compar = alphasort;
 
   while ((ent = readdir (dirp)))
     {
@@ -80,11 +73,11 @@ scandir (const char *dir,
     {
       closedir (dirp);
       if (nl)
-	{
-	  while (count > 0)
-	    free (nl[--count]);
-	  free (nl);
-	}
+        {
+          while (count > 0)
+            free (nl[--count]);
+          free (nl);
+        }
       /* Ignore errors from closedir() and what not else. */
       set_errno (prior_errno);
       return -1;
@@ -98,3 +91,11 @@ scandir (const char *dir,
     *namelist = nl;
   return count;
 }
+
+extern "C"
+int
+alphasort (const struct dirent **a, const struct dirent **b)
+{
+  return strcoll ((*a)->d_name, (*b)->d_name);
+}
+

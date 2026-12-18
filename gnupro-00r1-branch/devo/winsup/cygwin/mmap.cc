@@ -1,6 +1,6 @@
 /* mmap.cc
 
-   Copyright 1996, 1997, 1998, 2000, 2001 Red Hat, Inc.
+   Copyright 1996, 1997, 1998, 2000, 2001 Cygnus Solutions.
 
 This file is part of Cygwin.
 
@@ -8,22 +8,13 @@ This software is a copyrighted work licensed under the terms of the
 Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
 details. */
 
-#include "winsup.h"
 #include <unistd.h>
 #include <stdlib.h>
 #include <stddef.h>
 #include <sys/mman.h>
 #include <errno.h>
-#include "security.h"
+#include "winsup.h"
 #include "fhandler.h"
-#include "path.h"
-#include "dtable.h"
-#include "cygerrno.h"
-#include "cygheap.h"
-#include "sync.h"
-#include "sigproc.h"
-#include "pinfo.h"
-#include "sys/cygwin.h"
 
 #define PAGE_CNT(bytes) howmany(bytes,getpagesize())
 
@@ -63,8 +54,8 @@ class mmap_record
        base_address_ (b),
        map_map_ (NULL)
       {
-	if (fd >= 0 && !cygheap->fdtab.not_open (fd))
-	  devtype_ = cygheap->fdtab[fd]->get_device ();
+        if (fd >= 0 && !dtable.not_open (fd))
+	  devtype_ = dtable[fd]->get_device ();
       }
 
     /* Default Copy constructor/operator=/destructor are ok */
@@ -81,16 +72,16 @@ class mmap_record
 
     void alloc_map ()
       {
-	/* Allocate one bit per page */
-	map_map_ = (DWORD *) calloc (MAPSIZE(PAGE_CNT (size_to_map_)),
+        /* Allocate one bit per page */
+        map_map_ = (DWORD *) calloc (MAPSIZE(PAGE_CNT (size_to_map_)),
 				     sizeof (DWORD));
-	if (wincap.virtual_protect_works_on_shared_pages ())
+	if (os_being_run == winNT)
 	  {
 	    DWORD old_prot;
 	    if (!VirtualProtect (base_address_, size_to_map_,
-				 PAGE_NOACCESS, &old_prot))
+	                         PAGE_NOACCESS, &old_prot))
 	      syscall_printf ("-1 = alloc_map (): %E");
-	  }
+          }
       }
     void free_map () { if (map_map_) free (map_map_); }
 
@@ -109,16 +100,14 @@ mmap_record::find_empty (DWORD pages)
   DWORD mapped_pages = PAGE_CNT (size_to_map_);
   DWORD start;
 
-  if (pages > mapped_pages)
-    return (DWORD)-1;
   for (start = 0; start <= mapped_pages - pages; ++start)
     if (!MAP_ISSET (start))
       {
-	DWORD cnt;
-	for (cnt = 0; cnt < pages; ++cnt)
+        DWORD cnt;
+        for (cnt = 0; cnt < pages; ++cnt)
 	  if (MAP_ISSET (start + cnt))
 	    break;
-	if (cnt >= pages)
+        if (cnt >= pages)
 	  return start;
       }
   return (DWORD)-1;
@@ -146,10 +135,10 @@ mmap_record::map_map (DWORD off, DWORD len)
     {
       off = find_empty (len);
       if (off != (DWORD)-1)
-	{
-	  if (wincap.virtual_protect_works_on_shared_pages ()
-	      && !VirtualProtect (base_address_ + off * getpagesize (),
-				  len * getpagesize (), prot, &old_prot))
+        {
+	  if (os_being_run == winNT
+              && !VirtualProtect (base_address_ + off * getpagesize (),
+	                          len * getpagesize (), prot, &old_prot))
 	    syscall_printf ("-1 = map_map (): %E");
 
 	  while (len-- > 0)
@@ -160,9 +149,9 @@ mmap_record::map_map (DWORD off, DWORD len)
     }
   off -= offset_;
   DWORD start = off / getpagesize ();
-  if (wincap.virtual_protect_works_on_shared_pages ()
+  if (os_being_run == winNT
       && !VirtualProtect (base_address_ + start * getpagesize (),
-			  len * getpagesize (), prot, &old_prot))
+		          len * getpagesize (), prot, &old_prot))
     syscall_printf ("-1 = map_map (): %E");
 
   for (; len-- > 0; ++start)
@@ -177,9 +166,9 @@ mmap_record::unmap_map (caddr_t addr, DWORD len)
   DWORD off = addr - base_address_;
   off /= getpagesize ();
   len = PAGE_CNT (len);
-  if (wincap.virtual_protect_works_on_shared_pages ()
+  if (os_being_run == winNT
       && !VirtualProtect (base_address_ + off * getpagesize (),
-			  len * getpagesize (), PAGE_NOACCESS, &old_prot))
+		          len * getpagesize (), PAGE_NOACCESS, &old_prot))
     syscall_printf ("-1 = unmap_map (): %E");
 
   for (; len-- > 0; ++off)
@@ -195,7 +184,7 @@ mmap_record::unmap_map (caddr_t addr, DWORD len)
 void
 mmap_record::fixup_map ()
 {
-  if (!wincap.virtual_protect_works_on_shared_pages ())
+  if (os_being_run != winNT)
     return;
 
   DWORD prot, old_prot;
@@ -214,12 +203,12 @@ mmap_record::fixup_map ()
 
   for (DWORD off = PAGE_CNT (size_to_map_); off > 0; --off)
     VirtualProtect (base_address_ + off * getpagesize (),
-		    getpagesize (),
+	            getpagesize (),
 		    MAP_ISSET (off - 1) ? prot : PAGE_NOACCESS,
 		    &old_prot);
 }
 
-static fhandler_disk_file fh_paging_file;
+static fhandler_disk_file fh_paging_file (NULL);
 
 fhandler_base *
 mmap_record::alloc_fh ()
@@ -235,7 +224,7 @@ mmap_record::alloc_fh ()
      the call to fork(). This requires creating a fhandler
      of the correct type to be sure to call the method of the
      correct class. */
-  return cygheap->fdtab.build_fhandler (-1, get_device (), "", 0);
+  return dtable.build_fhandler (-1, get_device (), "", 0);
 }
 
 void
@@ -312,7 +301,7 @@ list::match (caddr_t addr, DWORD len, off_t start)
 {
   for (int i = start + 1; i < nrecs; ++i)
     if (addr >= recs[i].get_address ()
-	&& addr + len <= recs[i].get_address () + recs[i].get_size ())
+        && addr + len <= recs[i].get_address () + recs[i].get_size ())
       return i;
   return (off_t)-1;
 }
@@ -357,9 +346,9 @@ map::get_list_by_fd (int fd)
 #if 0 /* The fd isn't sufficient since it could already be another file. */
     if (lists[i]->fd == fd
 #else /* so we use the name hash value to identify the file unless
-	 it's not an anonymous mapping. */
+         it's not an anonymous mapping. */
     if ((fd == -1 && lists[i]->fd == -1)
-	|| (fd != -1 && lists[i]->hash == cygheap->fdtab[fd]->get_namehash ()))
+        || (fd != -1 && lists[i]->hash == dtable[fd]->get_namehash ()))
 #endif
       return lists[i];
   return 0;
@@ -370,7 +359,7 @@ map::add_list (list *l, int fd)
 {
   l->fd = fd;
   if (fd != -1)
-    l->hash = cygheap->fdtab[fd]->get_namehash ();
+    l->hash = dtable[fd]->get_namehash ();
   if (nlists == maxlists)
     {
       maxlists += 5;
@@ -425,7 +414,28 @@ mmap (caddr_t addr, size_t len, int prot, int flags, int fd, off_t off)
       return MAP_FAILED;
     }
 
-  SetResourceLock(LOCK_MMAP_LIST, READ_LOCK | WRITE_LOCK, "mmap");
+  DWORD access = (prot & PROT_WRITE) ? FILE_MAP_WRITE : FILE_MAP_READ;
+  /* copy-on-write doesn't work correctly on 9x. To have at least read
+     access we use *READ mapping on 9x when appropriate. It will still
+     fail when needing write access, though. */
+  if ((flags & MAP_PRIVATE) && (os_being_run == winNT || (prot & ~PROT_READ)))
+    access = FILE_MAP_COPY;
+
+  SetResourceLock(LOCK_MMAP_LIST,READ_LOCK|WRITE_LOCK," mmap");
+
+#if 0
+  /* Windows 95 does not have fixed addresses */
+  /*
+   * CV: This assumption isn't correct. See Microsoft Platform SDK, Memory,
+   * description of call `MapViewOfFileEx'.
+   */
+  if ((os_being_run != winNT) && (flags & MAP_FIXED))
+    {
+      set_errno (EINVAL);
+      syscall_printf ("-1 = mmap(): win95 and MAP_FIXED");
+      return MAP_FAILED;
+    }
+#endif
 
   if (mmapped_areas == NULL)
     {
@@ -435,7 +445,7 @@ mmap (caddr_t addr, size_t len, int prot, int flags, int fd, off_t off)
 	{
 	  set_errno (ENOMEM);
 	  syscall_printf ("-1 = mmap(): ENOMEM");
-	  ReleaseResourceLock(LOCK_MMAP_LIST, READ_LOCK | WRITE_LOCK, "mmap");
+	  ReleaseResourceLock(LOCK_MMAP_LIST,READ_LOCK|WRITE_LOCK," mmap");
 	  return MAP_FAILED;
 	}
     }
@@ -447,23 +457,23 @@ mmap (caddr_t addr, size_t len, int prot, int flags, int fd, off_t off)
   DWORD gran_off = off & ~(granularity - 1);
   DWORD gran_len = howmany (len, granularity) * granularity;
 
-  fhandler_base *fh;
+  fhandler_base *fh = NULL;
   caddr_t base = addr;
   HANDLE h;
 
   if (fd != -1)
     {
       /* Ensure that fd is open */
-      cygheap_fdget cfd (fd);
-      if (cfd < 0)
+      if (dtable.not_open (fd))
 	{
+	  set_errno (EBADF);
 	  syscall_printf ("-1 = mmap(): EBADF");
-	  ReleaseResourceLock(LOCK_MMAP_LIST, READ_LOCK | WRITE_LOCK, "mmap");
+	  ReleaseResourceLock(LOCK_MMAP_LIST,READ_LOCK|WRITE_LOCK," mmap");
 	  return MAP_FAILED;
 	}
-      fh = cfd;
+      fh = dtable[fd];
       if (fh->get_device () == FH_DISK)
-	{
+        {
 	  DWORD fsiz = GetFileSize (fh->get_handle (), NULL);
 	  fsiz -= gran_off;
 	  if (gran_len > fsiz)
@@ -471,7 +481,7 @@ mmap (caddr_t addr, size_t len, int prot, int flags, int fd, off_t off)
 	}
       else if (fh->get_device () == FH_ZERO)
 	/* mmap /dev/zero is like MAP_ANONYMOUS. */
-	fd = -1;
+        fd = -1;
     }
   if (fd == -1)
     {
@@ -484,7 +494,7 @@ mmap (caddr_t addr, size_t len, int prot, int flags, int fd, off_t off)
   /* First check if this mapping matches into the chunk of another
      already performed mapping. Only valid for MAP_ANON in a special
      case of MAP_PRIVATE. */
-  if (l && fd == -1 && off == 0 && !(flags & MAP_FIXED))
+  if (l && fd == -1 && off == 0)
     {
       mmap_record *rec;
       if ((rec = l->match (off, len)) != NULL)
@@ -492,31 +502,16 @@ mmap (caddr_t addr, size_t len, int prot, int flags, int fd, off_t off)
 	  off = rec->map_map (off, len);
 	  caddr_t ret = rec->get_address () + off;
 	  syscall_printf ("%x = mmap() succeeded", ret);
-	  ReleaseResourceLock(LOCK_MMAP_LIST, READ_LOCK | WRITE_LOCK, "mmap");
+	  ReleaseResourceLock(LOCK_MMAP_LIST,READ_LOCK|WRITE_LOCK," mmap");
 	  return ret;
 	}
     }
-
-  DWORD access = (prot & PROT_WRITE) ? FILE_MAP_WRITE : FILE_MAP_READ;
-  /* copy-on-write doesn't work at all on 9x using anonymous maps.
-     Workaround: Anonymous mappings always use normal READ or WRITE
-		 access and don't use named file mapping.
-     copy-on-write doesn't also work properly on 9x with real files.
-     While the changes are not propagated to the file, they are
-     visible to other processes sharing the same file mapping object.
-     Workaround: Don't use named file mapping.  That should work since
-		 sharing file mappings only works reliable using named
-		 file mapping on 9x.
-  */
-  if ((flags & MAP_PRIVATE)
-      && (wincap.has_working_copy_on_write () || fd != -1))
-    access = FILE_MAP_COPY;
 
   h = fh->mmap (&base, gran_len, access, flags, gran_off);
 
   if (h == INVALID_HANDLE_VALUE)
     {
-      ReleaseResourceLock(LOCK_MMAP_LIST, READ_LOCK | WRITE_LOCK, "mmap");
+      ReleaseResourceLock(LOCK_MMAP_LIST,READ_LOCK|WRITE_LOCK," mmap");
       return MAP_FAILED;
     }
 
@@ -535,13 +530,13 @@ mmap (caddr_t addr, size_t len, int prot, int flags, int fd, off_t off)
       /* Create a new one */
       l = new list;
       if (l == 0)
-	{
-	  fh->munmap (h, base, gran_len);
-	  set_errno (ENOMEM);
-	  syscall_printf ("-1 = mmap(): ENOMEM");
-	  ReleaseResourceLock(LOCK_MMAP_LIST, READ_LOCK | WRITE_LOCK, "mmap");
-	  return MAP_FAILED;
-	}
+        {
+          fh->munmap (h, base, gran_len);
+          set_errno (ENOMEM);
+          syscall_printf ("-1 = mmap(): ENOMEM");
+          ReleaseResourceLock(LOCK_MMAP_LIST,READ_LOCK|WRITE_LOCK," mmap");
+          return MAP_FAILED;
+        }
       l = mmapped_areas->add_list (l, fd);
   }
 
@@ -550,7 +545,7 @@ mmap (caddr_t addr, size_t len, int prot, int flags, int fd, off_t off)
   off = rec->map_map (off, len);
   caddr_t ret = rec->get_address () + off;
   syscall_printf ("%x = mmap() succeeded", ret);
-  ReleaseResourceLock(LOCK_MMAP_LIST, READ_LOCK | WRITE_LOCK, "mmap");
+  ReleaseResourceLock(LOCK_MMAP_LIST,READ_LOCK|WRITE_LOCK," mmap");
   return ret;
 }
 
@@ -571,13 +566,13 @@ munmap (caddr_t addr, size_t len)
       return -1;
     }
 
-  SetResourceLock(LOCK_MMAP_LIST, WRITE_LOCK | READ_LOCK, "munmap");
+  SetResourceLock(LOCK_MMAP_LIST,WRITE_LOCK|READ_LOCK," munmap");
   /* Check if a mmap'ed area was ever created */
   if (mmapped_areas == NULL)
     {
       syscall_printf ("-1 = munmap(): mmapped_areas == NULL");
       set_errno (EINVAL);
-      ReleaseResourceLock(LOCK_MMAP_LIST, WRITE_LOCK | READ_LOCK, "munmap");
+      ReleaseResourceLock(LOCK_MMAP_LIST,WRITE_LOCK|READ_LOCK," munmap");
       return -1;
     }
 
@@ -594,16 +589,16 @@ munmap (caddr_t addr, size_t len)
 	    {
 	      mmap_record *rec = l->recs + li;
 	      if (rec->unmap_map (addr, len))
-		{
+	        {
 		  fhandler_base *fh = rec->alloc_fh ();
-		  fh->munmap (rec->get_handle (), addr, len);
+                  fh->munmap (rec->get_handle (), addr, len);
 		  rec->free_fh (fh);
 
 		  /* Delete the entry. */
 		  l->erase (li);
 		}
 	      syscall_printf ("0 = munmap(): %x", addr);
-	      ReleaseResourceLock(LOCK_MMAP_LIST, WRITE_LOCK | READ_LOCK, "munmap");
+	      ReleaseResourceLock(LOCK_MMAP_LIST,WRITE_LOCK|READ_LOCK," munmap");
 	      return 0;
 	    }
 	}
@@ -612,7 +607,7 @@ munmap (caddr_t addr, size_t len)
   set_errno (EINVAL);
   syscall_printf ("-1 = munmap(): EINVAL");
 
-  ReleaseResourceLock(LOCK_MMAP_LIST, WRITE_LOCK | READ_LOCK, "munmap");
+  ReleaseResourceLock(LOCK_MMAP_LIST,WRITE_LOCK|READ_LOCK," munmap");
   return -1;
 }
 
@@ -634,13 +629,13 @@ msync (caddr_t addr, size_t len, int flags)
       return -1;
     }
 
-  SetResourceLock(LOCK_MMAP_LIST, WRITE_LOCK | READ_LOCK, "msync");
+  SetResourceLock(LOCK_MMAP_LIST,WRITE_LOCK|READ_LOCK," msync");
   /* Check if a mmap'ed area was ever created */
   if (mmapped_areas == NULL)
     {
       syscall_printf ("-1 = msync(): mmapped_areas == NULL");
       set_errno (EINVAL);
-      ReleaseResourceLock(LOCK_MMAP_LIST, WRITE_LOCK | READ_LOCK, "msync");
+      ReleaseResourceLock(LOCK_MMAP_LIST,WRITE_LOCK|READ_LOCK," msync");
       return -1;
     }
 
@@ -658,15 +653,15 @@ msync (caddr_t addr, size_t len, int flags)
 	      if (rec->get_address () == addr)
 		{
 		  fhandler_base *fh = rec->alloc_fh ();
-		  int ret = fh->msync (rec->get_handle (), addr, len, flags);
+                  int ret = fh->msync (rec->get_handle (), addr, len, flags);
 		  rec->free_fh (fh);
 
-		  if (ret)
+                  if (ret)
 		    syscall_printf ("%d = msync(): %E", ret);
-		  else
+                  else
 		    syscall_printf ("0 = msync()");
 
-		  ReleaseResourceLock(LOCK_MMAP_LIST, WRITE_LOCK | READ_LOCK, "msync");
+		  ReleaseResourceLock(LOCK_MMAP_LIST,WRITE_LOCK|READ_LOCK," msync");
 		  return 0;
 		}
 	     }
@@ -677,7 +672,7 @@ msync (caddr_t addr, size_t len, int flags)
   set_errno (ENOMEM);
   syscall_printf ("-1 = msync(): ENOMEM");
 
-  ReleaseResourceLock(LOCK_MMAP_LIST, WRITE_LOCK | READ_LOCK, "msync");
+  ReleaseResourceLock(LOCK_MMAP_LIST,WRITE_LOCK|READ_LOCK," msync");
   return -1;
 }
 
@@ -695,7 +690,7 @@ msync (caddr_t addr, size_t len, int flags)
 */
 HANDLE
 fhandler_base::mmap (caddr_t *addr, size_t len, DWORD access,
-		     int flags, off_t off)
+                     int flags, off_t off)
 {
   set_errno (ENODEV);
   return INVALID_HANDLE_VALUE;
@@ -726,7 +721,7 @@ fhandler_base::fixup_mmap_after_fork (HANDLE h, DWORD access, DWORD offset,
 /* Implementation for disk files. */
 HANDLE
 fhandler_disk_file::mmap (caddr_t *addr, size_t len, DWORD access,
-			  int flags, off_t off)
+                          int flags, off_t off)
 {
   DWORD protect;
 
@@ -737,32 +732,13 @@ fhandler_disk_file::mmap (caddr_t *addr, size_t len, DWORD access,
   else
     protect = PAGE_READONLY;
 
-  HANDLE h;
-
-  /* On 9x/ME try first to open the mapping by name when opening a
-     shared file object. This is needed since 9x/ME only shares
-     objects between processes by name. What a mess... */
-  if (wincap.share_mmaps_only_by_name ()
-      && get_handle () != INVALID_HANDLE_VALUE
-      && !(access & FILE_MAP_COPY))
-    {
-      /* Grrr, the whole stuff is just needed to try to get a reliable
-	 mapping of the same file. Even that uprising isn't bullet
-	 proof but it does it's best... */
-      char namebuf[MAX_PATH];
-      cygwin_conv_to_full_posix_path (get_name (), namebuf);
-      for (int i = strlen (namebuf) - 1; i >= 0; --i)
-	namebuf[i] = cyg_tolower (namebuf [i]);
-
-      debug_printf ("named sharing");
-      if (!(h = OpenFileMapping (access, TRUE, namebuf)))
-	h = CreateFileMapping (get_handle(), &sec_none, protect, 0, 0, namebuf);
-    }
-  else
-    h = CreateFileMapping (get_handle (), &sec_none, protect, 0,
-			   get_handle () == INVALID_HANDLE_VALUE ? len : 0,
-			   NULL);
-  if (!h)
+  HANDLE h = CreateFileMapping (get_handle (),
+  				&sec_none,
+				protect,
+				0,
+  				get_handle () == INVALID_HANDLE_VALUE ? len : 0,
+				NULL);
+  if (h == 0)
     {
       __seterrno ();
       syscall_printf ("-1 = mmap(): CreateFileMapping failed with %E");
@@ -770,20 +746,20 @@ fhandler_disk_file::mmap (caddr_t *addr, size_t len, DWORD access,
     }
 
   void *base = MapViewOfFileEx (h, access, 0, off, len,
-			       (flags & MAP_FIXED) ? *addr : NULL);
-  debug_printf ("%x = MapViewOfFileEx (h:%x, access:%x, 0, off:%d, len:%d, addr:%x)", base, h, access, off, len, (flags & MAP_FIXED) ? *addr : NULL);
+                               (flags & MAP_FIXED) ? *addr : NULL);
+
   if (!base || ((flags & MAP_FIXED) && base != *addr))
     {
       if (!base)
-	{
-	  __seterrno ();
-	  syscall_printf ("-1 = mmap(): MapViewOfFileEx failed with %E");
-	}
+        {
+          __seterrno ();
+          syscall_printf ("-1 = mmap(): MapViewOfFileEx failed with %E");
+        }
       else
-	{
+        {
 	  set_errno (EINVAL);
-	  syscall_printf ("-1 = mmap(): address shift with MAP_FIXED given");
-	}
+          syscall_printf ("-1 = mmap(): address shift with MAP_FIXED given");
+        }
       CloseHandle (h);
       return INVALID_HANDLE_VALUE;
     }
@@ -903,10 +879,10 @@ fixup_mmaps_after_fork ()
 
 	      fhandler_base *fh = rec->alloc_fh ();
 	      BOOL ret = fh->fixup_mmap_after_fork (rec->get_handle (),
-						    rec->get_access (),
-						    rec->get_offset (),
-						    rec->get_size (),
-						    rec->get_address ());
+					            rec->get_access (),
+					            rec->get_offset (),
+					            rec->get_size (),
+					            rec->get_address ());
 	      rec->free_fh (fh);
 
 	      if (!ret)

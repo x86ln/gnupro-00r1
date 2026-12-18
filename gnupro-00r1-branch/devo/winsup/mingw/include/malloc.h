@@ -18,12 +18,12 @@
  *
  *  This code is distributed in the hope that it will be useful but
  *  WITHOUT ANY WARRANTY. ALL WARRANTIES, EXPRESS OR IMPLIED ARE HEREBY
- *  DISCLAIMED. This includes but is not limited to warranties of
+ *  DISCLAMED. This includes but is not limited to warranties of
  *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
  *
- * $Revision: 1.6.6.1 $
- * $Author: release $
- * $Date: 2003/02/04 03:02:13 $
+ * $Revision: 1.6 $
+ * $Author: cgf $
+ * $Date: 2000/06/22 19:09:50 $
  *
  */
 
@@ -41,25 +41,20 @@
 
 /*
  * The structure used to walk through the heap with _heapwalk.
+ * TODO: This is a guess at the internals of this structure.
  */
 typedef	struct _heapinfo
 {
-	int*	_pentry;
-	size_t	_size;
-	int	_useflag;
+	void*		ptr;
+	unsigned int	size;
+	int		in_use;
 } _HEAPINFO;
 
-/* Values for _heapinfo.useflag */
-#define _USEDENTRY 0
-#define _FREEENTRY 1
 
 #ifdef	__cplusplus
 extern "C" {
 #endif
-/*
-   The _heap* memory allocation functions are supported on NT
-   but not W9x. On latter, they always set errno to ENOSYS.
-*/
+
 int	_heapwalk (_HEAPINFO*);
 
 #ifndef	_NO_OLDNAMES
@@ -69,17 +64,13 @@ int	heapwalk (_HEAPINFO*);
 int	_heapchk (void);	/* Verify heap integrety. */
 int	_heapmin (void);	/* Return unused heap to the OS. */
 int	_heapset (unsigned int);
-
 size_t	_msize (void*);
-size_t	_get_sbh_threshold (void); 
-int	_set_sbh_threshold (size_t);
-void *	_expand (void*, size_t); 
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif	/* RC_INVOKED */
+#endif	RC_INVOKED
 
 #endif /* Not _MALLOC_H_ */
 

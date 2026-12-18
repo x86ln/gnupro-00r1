@@ -15,34 +15,7 @@ Defaults to set (binary mode). This option must be set
 before starting a Cygwin shell to have an effect on redirection.
 </para>
 <warning><title>Warning!</title><para>If set in 12/98 b20.1, all files 
-always open in binary mode.</para></warning>
-</listitem>
-<listitem>
-<para><FirstTerm>check_case:level</FirstTerm> - Controls the behaviour of
-Cygwin when a user tries to open or create a file using a case different from
-the case of the path as asved on the disk.
-<literal>level</literal> is one of <literal>relaxed</literal>,
-<literal>adjust</literal> and <literal>strict</literal>.</para>
-<itemizedlist Mark="bullet">
-<listitem>
-<para><FirstTerm>relaxed</FirstTerm> which is the default behaviour simply
-ignores case. That's the default for native Windows applications as well.</para>
-</listitem>
-<listitem>
-<para><FirstTerm>adjust</FirstTerm> behaves mostly invisible. The POSIX input
-path is internally adjusted in case, so that the resulting DOS path uses the
-correct case throughout. You can see the result when changing the directory
-using a wrong case and calling <command>/bin/pwd</command> afterwards.</para>
-</listitem>
-<listitem>
-<para><FirstTerm>strict</FirstTerm> results in a error message if the case
-isn't correct. Trying to open a file <filename>Foo</filename> while a file
-<filename>fOo</filename> exists results in a "no such file or directory"
-error. Trying to create a file <filename>BAR</filename> while a file
-<filename>Bar</filename> exists results in a "Filename exists with different
-case" error.</para>
-</listitem>
-</itemizedlist>
+always open in binary mode.</para> </warning>
 </listitem>
 <listitem>
 <para><FirstTerm>(no)envcache</FirstTerm> - If set, environment variable
@@ -56,18 +29,12 @@ contents. Defaults to set.</para>
 settings are re-exported to the environment as $CYGWIN again.</para>
 </listitem>
 <listitem>
-<para><FirstTerm>error_start:filepath</FirstTerm> - if set, runs <filename>filepath</filename>
-when cygwin encounters a fatal error.  This is useful for debugging.
-<filename>filepath</filename> is usually set to the path to the <filename>gdb</filename>
-program.</para>
-<para><FirstTerm>(no)glob[:ignorecase]</FirstTerm> - if set, command line arguments
+<para><FirstTerm>(no)glob</FirstTerm> - if set, command line arguments
 containing UNIX-style file wildcard characters (brackets, question mark,
 asterisk, escaped with \) are expanded into lists of files that match 
 those wildcards.
 This is applicable only to programs running from a DOS command line prompt.
 Default is set.</para>
-<para>This option also accepts an optional <literal>[no]ignorecase</literal> modifer.
-If supplied, wildcard matching is case insensitive.  The default is <literal>noignorecase</literal></para>
 </listitem>
 <listitem>
 <para><FirstTerm>(no)ntea</FirstTerm> - if set, use the full NT Extended
@@ -79,24 +46,24 @@ This option only operates under Windows NT. Defaults to not set. </para>
 <listitem>
 <para><FirstTerm>(no)ntsec</FirstTerm> - if set, use the NT security
 model to set UNIX-like permissions on files and processes. The
-file permissions can only be set on NTFS partitions. FAT doesn't
+file permissions can only be set on NTFS partitions. FAT and SAMBA doesn't
 support the NT file security. For more information, read the documentation
 in <citation>ntsec.sgml</citation>.</para>
-</listitem>
-<listitem>
-<para><FirstTerm>(no)smbntsec</FirstTerm> - if set, use `ntsec' on remote
-drives as well (this is the default). If you encounter problems with NT shares
-or Samba drives, setting this to `nosmbntsec' could help. In that case the
-permission and owner/group information is faked as on FAT partitions.
-A reason for a non working ntsec on remote drives could be insufficient
-permissions of the users. Since the needed user rights are somewhat dangerous
-(SeRestorePrivilege) it's not always an option to grant that rights to users.
-However, this shouldn't be a problem in NT domain environments.</para>
 </listitem>
 <listitem>
 <para><FirstTerm>(no)reset_com</FirstTerm> - if set, serial ports are reset
 to 9600-8-N-1 with no flow control when used. This is done at open
 time and when handles are inherited.  Defaults to set.</para>
+</listitem>
+<listitem>
+<para><FirstTerm>strace=n[:cache][,filename]</FirstTerm> - configures system
+tracing.  Off by default, setting various bits in <literal>n</literal> (a
+bit flag) enables various types of system messages.  Setting
+<literal>n</literal> to 1 enables most messages.  Other values can be found
+in <filename>sys/strace.h</filename>.  The <literal>:cache</literal> option
+lets you specify how many lines to cache before flushing the output
+(example: <literal>strace=1:20</literal>).  The <literal>filename</literal>
+option lets you send the messages to a file instead of the screen. </para>
 </listitem>
 <listitem>
 <para><FirstTerm>(no)strip_title</FirstTerm> - if set, strips the directory
@@ -119,12 +86,6 @@ with ^Z as EOF. Note that this has been changed such that ^D works as
 expected instead of ^Z, and is settable via stty.
 This option must be specified before starting a Cygwin shell 
 and it cannot be changed in the shell.</para>
-</listitem>
-<listitem>
-<para><FirstTerm>(no)winsymlinks</FirstTerm> - if set, Cygwin creates
-symlinks as Windows shortcuts with a special header and the R/O attribute
-set. If not set, Cygwin creates symlinks as plain files with a magic number,
-a path and the system attribute set. Defaults to set.</para>
 </listitem>
 </itemizedlist>
 </sect1>

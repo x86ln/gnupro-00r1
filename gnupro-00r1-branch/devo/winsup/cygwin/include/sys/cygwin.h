@@ -1,13 +1,3 @@
-/* sys/cygwin.h
-
-   Copyright 1997, 1998, 2000, 2001 Red Hat, Inc.
-
-This file is part of Cygwin.
-
-This software is a copyrighted work licensed under the terms of the
-Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
-details. */
-
 #ifndef _SYS_CYGWIN_H
 #define _SYS_CYGWIN_H
 
@@ -41,11 +31,20 @@ extern int cygwin_conv_to_full_posix_path (const char *, char *);
 extern int cygwin_posix_path_list_p (const char *);
 extern void cygwin_split_path (const char *, char *, char *);
 
+extern void cygwin_premain0 (int argc, char **argv);
+extern void cygwin_premain1 (int argc, char **argv);
+extern void cygwin_premain2 (int argc, char **argv);
+extern void cygwin_premain3 (int argc, char **argv);
+
 struct __cygwin_perfile
 {
-  const char *name;
+  char *name;
   unsigned flags;
 };
+
+#ifdef _PATH_PASSWD
+extern HANDLE cygwin_logon_user (const struct passwd *, const char *);
+#endif
 
 /* External interface stuff */
 
@@ -61,22 +60,15 @@ typedef enum
     CW_READ_V1_MOUNT_TABLES,
     CW_USER_DATA,
     CW_PERFILE,
-    CW_GET_CYGDRIVE_PREFIXES,
-    CW_GETPINFO_FULL,
-    CW_INIT_EXCEPTIONS,
-    CW_GET_CYGDRIVE_INFO,
-    CW_SET_CYGWIN_REGISTRY_NAME,
-    CW_GET_CYGWIN_REGISTRY_NAME,
-    CW_STRACE_ON,
-    CW_STRACE_OFF,
-    CW_CYGWIN_PID_TO_WINPID
+	CW_GET_CYGDRIVE_PREFIXES
   } cygwin_getinfo_types;
 
-#define CW_NEXTPID	0x80000000	// or with pid to get next one
+#define CW_NEXTPID 0x80000000	// or with pid to get next one
 
 /* Flags associated with process_state */
 enum
 {
+  PID_NOT_IN_USE       = 0x0000, // Free entry.
   PID_IN_USE	       = 0x0001, // Entry in use.
   PID_ZOMBIE	       = 0x0002, // Child exited: no parent wait.
   PID_STOPPED	       = 0x0004, // Waiting for SIGCONT.
@@ -87,24 +79,17 @@ enum
   PID_CYGPARENT	       = 0x0080, // Set if parent was a cygwin app.
   PID_SPLIT_HEAP       = 0x0100, // Set if the heap has been split,
 				 //  which means we can't fork again.
-  PID_UNUSED	       = 0x0200, // Flag that pid should be cleared from parent's
+  PID_CLEAR	       = 0x0200, // Flag that pid should be cleared from parent's
 				 //  wait list
-  PID_UNUSED1	       = 0x0400, // Set if process uses Winsock.
+  PID_SOCKETS_USED     = 0x0400, // Set if process uses Winsock.
   PID_INITIALIZING     = 0x0800, // Set until ready to receive signals.
   PID_USETTY	       = 0x1000, // Setting this enables or disables cygwin's
 				 //  tty support.  This is inherited by
 				 //  all execed or forked processes.
-  PID_UNUSED2	       = 0x2000, // child has execed
-  PID_EXECED	       = 0x4000, // redirect to original pid info block
-  PID_NOREDIR	       = 0x8000, // don't redirect if execed
-  PID_EXITED	       = 0x80000000 // Free entry.
+  PID_REPARENT	       = 0x2000  // child has execed
 };
 
 #ifdef WINVER
-#ifdef _PATH_PASSWD
-extern HANDLE cygwin_logon_user (const struct passwd *, const char *);
-#endif
-
 /* This lives in the app and is initialized before jumping into the DLL.
    It should only contain stuff which the user's process needs to see, or
    which is needed before the user pointer is initialized, or is needed to
@@ -120,11 +105,6 @@ extern HANDLE cygwin_logon_user (const struct passwd *, const char *);
    invalidate all existing executables].  The program does a check (using
    SIZEOF_PER_PROCESS) to make sure you remember to make the adjustment.
 */
-
-#ifdef __cplusplus
-class ResourceLocks;
-class MTinterface;
-#endif
 
 struct per_process
 {
@@ -159,7 +139,7 @@ struct per_process
 
   void *(*calloc)(size_t, size_t);
   /* For future expansion of values set by the app. */
-  void (*premain[4]) (int, char **, struct per_process *);
+  void (*premain[4]) (int, char **);
 
   /* The rest are *internal* to cygwin.dll.
      Those that are here because we want the child to inherit the value from
@@ -168,7 +148,14 @@ struct per_process
   /* non-zero of ctors have been run.  Inherited from parent. */
   int run_ctors_p;
 
-  DWORD unused[7];
+  DWORD unused[3];
+
+  /* Heap management.  Inherited from parent. */
+  void *heapbase;		/* bottom of the heap */
+  void *heapptr;		/* current index into heap */
+  void *heaptop;		/* current top of heap */
+
+  DWORD unused1;		/* unused */
 
   /* Non-zero means the task was forked.  The value is the pid.
      Inherited from parent. */
@@ -193,11 +180,6 @@ struct per_process
 };
 #define per_process_overwrite ((unsigned) &(((struct per_process *) NULL)->resourcelocks))
 
-extern void cygwin_premain0 (int argc, char **argv, struct per_process *);
-extern void cygwin_premain1 (int argc, char **argv, struct per_process *);
-extern void cygwin_premain2 (int argc, char **argv, struct per_process *);
-extern void cygwin_premain3 (int argc, char **argv, struct per_process *);
-
 extern void cygwin_set_impersonation_token (const HANDLE);
 
 /* included if <windows.h> is included */
@@ -205,13 +187,6 @@ extern int cygwin32_attach_handle_to_fd (char *, int, HANDLE, mode_t, DWORD);
 extern int cygwin_attach_handle_to_fd (char *, int, HANDLE, mode_t, DWORD);
 
 #include <sys/resource.h>
-
-#define TTY_CONSOLE	0x40000000
-
-#ifndef _SYS_TYPES_H
-typedef short uid_t;
-typedef short gid_t;
-#endif
 
 struct external_pinfo
   {

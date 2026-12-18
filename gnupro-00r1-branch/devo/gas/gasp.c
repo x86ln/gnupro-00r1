@@ -71,7 +71,7 @@ extern char *malloc ();
 #include "macro.h"
 #include "asintl.h"
 
-char *program_version = "1.2-gnupro-00r1p1";
+char *program_version = "1.2-gnupro-00r1";
 
 /* This is normally declared in as.h, but we don't include that.  We
    need the function because other files linked with gasp.c might call

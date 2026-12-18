@@ -1,29 +1,12 @@
-/* strace.cc
-
-   Copyright 2000, 2001 Red Hat Inc.
-
-   Written by Chris Faylor <cgf@redhat.com>
-
-This file is part of Cygwin.
-
-This software is a copyrighted work licensed under the terms of the
-Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
-details. */
-
-#define cygwin_internal cygwin_internal_dontuse
 #include <stdio.h>
 #include <fcntl.h>
 #include <getopt.h>
 #include <stdarg.h>
 #include <string.h>
 #include <stdlib.h>
-#include <time.h>
 #include <windows.h>
 #include <signal.h>
-#include <errno.h>
-#include "cygwin/include/sys/strace.h"
-#include "cygwin/include/sys/cygwin.h"
-#undef cygwin_internal
+#include "sys/strace.h"
 
 /*  GCC runtime library's C++ EH code unfortunately pulls in stdio, and we
    get undefine references to __impure_ptr, and hence the following
@@ -34,37 +17,29 @@ int _impure_ptr;
 /* we *know* we're being built with GCC */
 #define alloca __builtin_alloca
 
-// Version string.
-static const char *version_string = "@(#)strace V1.0, Copyright (C) 2001 Red Hat Inc., " __DATE__ "\n";
-
 static const char *pgm;
 static int forkdebug = 0;
 static int numerror = 1;
 static int usecs = 1;
 static int delta = 1;
 static int hhmmss = 0;
-static int bufsize = 0;
-static int new_window = 0;
-static long flush_period = 0;
 
 static BOOL close_handle (HANDLE h, DWORD ok);
 
 #define CloseHandle(h) close_handle(h, 0)
 
 struct child_list
-{
-  DWORD id;
-  HANDLE hproc;
-  int saw_stars;
-  char nfields;
-  long long start_time;
-  DWORD last_usecs;
-  struct child_list *next;
-    child_list ():id (0), hproc (NULL), saw_stars (0), nfields (0),
-    start_time (0), last_usecs (0), next (NULL)
   {
-  }
-};
+    DWORD id;
+    HANDLE hproc;
+    int saw_stars;
+    char nfields;
+    long long start_time;
+    DWORD last_usecs;
+    struct child_list *next;
+    child_list () : id (0), hproc (NULL), saw_stars (0), nfields (0),
+		    start_time (0), last_usecs (0), next (NULL) {}
+  };
 
 child_list children;
 
@@ -109,7 +84,7 @@ DWORD lastid = 0;
 HANDLE lasth;
 
 #define PROCFLAGS \
- PROCESS_ALL_ACCESS		/*(PROCESS_DUP_HANDLE | PROCESS_TERMINATE | PROCESS_VM_READ | PROCESS_VM_WRITE) */
+ PROCESS_ALL_ACCESS /*(PROCESS_DUP_HANDLE | PROCESS_TERMINATE | PROCESS_VM_READ | PROCESS_VM_WRITE)*/
 static void
 add_child (DWORD id, HANDLE hproc)
 {
@@ -117,14 +92,18 @@ add_child (DWORD id, HANDLE hproc)
   children.next = new (child_list);
   children.next->next = c;
   lastid = children.next->id = id;
-  lasth = children.next->hproc = hproc;
+  HANDLE me = GetCurrentProcess ();
+  if (!DuplicateHandle (me, hproc, me, &children.next->hproc, PROCFLAGS,
+			FALSE, DUPLICATE_CLOSE_SOURCE))
+    error (0, "couldn't duplicate %p,%p", me, hproc);
+  lasth = children.next->hproc;
 }
 
 static child_list *
 get_child (DWORD id)
 {
   child_list *c;
-  for (c = &children; (c = c->next) != NULL;)
+  for (c = &children; (c = c->next) != NULL; )
     if (c->id == id)
       return c;
 
@@ -141,6 +120,7 @@ remove_child (DWORD id)
     if (c->next->id == id)
       {
 	child_list *c1 = c->next;
+	close_handle (c1->hproc, id);
 	c->next = c1->next;
 	delete c1;
 	return;
@@ -155,7 +135,7 @@ class linebuf
 {
   size_t alloc;
 public:
-    size_t ix;
+  size_t ix;
   char *buf;
   linebuf ()
   {
@@ -163,16 +143,9 @@ public:
     alloc = 0;
     buf = NULL;
   }
- ~linebuf ()
-  {
-    if (buf)
-      free (buf);
-  }
+  ~linebuf () {if (buf) free (buf);}
   void add (const char *what, int len);
-  void add (const char *what)
-  {
-    add (what, strlen (what));
-  }
+  void add (const char *what) {add (what, strlen (what));}
   void prepend (const char *what, int len);
 };
 
@@ -202,15 +175,15 @@ linebuf::prepend (const char *what, int len)
       buf[ix] = '\0';
     }
   if ((buflen = strlen (buf)))
-    memmove (buf + len, buf, buflen + 1);
+      memmove (buf + len, buf, buflen + 1);
   else
-    buf[newix] = '\0';
+      buf[newix] = '\0';
   memcpy (buf, what, len);
   ix = newix;
 }
 
 static void
-make_command_line (linebuf & one_line, char **argv)
+make_command_line (linebuf& one_line, char **argv)
 {
   for (; *argv; argv++)
     {
@@ -254,49 +227,6 @@ ctrl_c (DWORD)
   return TRUE;
 }
 
-DWORD (*cygwin_internal) (int, ...);
-
-static int
-load_cygwin ()
-{
-  static HMODULE h;
-
-  if (cygwin_internal)
-    return 1;
-
-  if (h)
-    return 0;
-
-  if (!(h = LoadLibrary ("cygwin1.dll")))
-    {
-      errno = ENOENT;
-      return 0;
-    }
-  if (!(cygwin_internal = (DWORD (*) (int, ...)) GetProcAddress (h, "cygwin_internal")))
-    {
-      errno = ENOSYS;
-      return 0;
-    }
-  return 1;
-}
-
-static void
-attach_process (pid_t pid)
-{
-  load_cygwin ();
-  child_pid = (DWORD) cygwin_internal (CW_CYGWIN_PID_TO_WINPID, pid);
-  if (!child_pid)
-    error (0, "no such pid - %d", pid);
-
-  if (!DebugActiveProcess (child_pid))
-    error (0, "couldn't attach to pid %d<%d> for debugging", pid, child_pid);
-
-  (void) cygwin_internal (CW_STRACE_ON, pid);
-  printf ("Attached to pid %d (windows pid %u)\n", pid, (unsigned) child_pid);
-  return;
-}
-
-
 static void
 create_child (char **argv)
 {
@@ -313,25 +243,26 @@ create_child (char **argv)
   memset (&si, 0, sizeof (si));
   si.cb = sizeof (si);
 
-  /* cygwin32_conv_to_win32_path (exec_file, real_path); */
+  /* cygwin32_conv_to_win32_path (exec_file, real_path);*/
 
   flags = forkdebug ? 0 : DEBUG_ONLY_THIS_PROCESS;
-  flags |= CREATE_DEFAULT_ERROR_MODE | DEBUG_PROCESS;
-  flags |= (new_window ? CREATE_NEW_CONSOLE | CREATE_NEW_PROCESS_GROUP : 0);
+  flags |= /*CREATE_NEW_PROCESS_GROUP | */CREATE_DEFAULT_ERROR_MODE | DEBUG_PROCESS;
 
   make_command_line (one_line, argv);
 
   SetConsoleCtrlHandler (NULL, 0);
-  ret = CreateProcess (0, one_line.buf,	/* command line */
+  ret = CreateProcess (0,
+		       one_line.buf,/* command line */
 		       NULL,	/* Security */
 		       NULL,	/* thread */
 		       TRUE,	/* inherit handles */
 		       flags,	/* start flags */
-		       NULL, NULL,	/* current directory */
-		       &si, &pi);
+		       NULL,
+		       NULL,	/* current directory */
+		       &si,
+		       &pi);
   if (!ret)
-    error (0, "error creating process %s, (error %d)", *argv,
-	   GetLastError ());
+    error (0, "error creating process %s, (error %d)", *argv, GetLastError());
 
   CloseHandle (pi.hThread);
   CloseHandle (pi.hProcess);
@@ -366,7 +297,9 @@ output_winerror (FILE *ofile, char *s)
 		      NULL,
 		      errnum,
 		      MAKELANGID (LANG_NEUTRAL, SUBLANG_DEFAULT),
-		      (LPTSTR) buf, sizeof (buf), NULL))
+		      (LPTSTR) buf,
+		      sizeof (buf),
+		      NULL))
     return 0;
 
   /* Get rid the trailing CR/NL pair. */
@@ -401,7 +334,7 @@ handle_output_debug_string (DWORD id, LPVOID p, unsigned mask, FILE *ofile)
   DWORD nbytes;
   child_list *child = get_child (id);
   HANDLE hchild = child->hproc;
-#define INTROLEN (sizeof (alen) - 1)
+  #define INTROLEN (sizeof (alen) - 1)
 
   if (id == lastid && hchild != lasth)
     warn (0, "%p != %p", hchild, lasth);
@@ -411,8 +344,7 @@ handle_output_debug_string (DWORD id, LPVOID p, unsigned mask, FILE *ofile)
 #ifndef DEBUGGING
     return;
 #else
-    error (0,
-	   "couldn't get message length from subprocess %d<%p>, windows error %d",
+    error (0, "couldn't get message length from subprocess %d<%p>, windows error %d",
 	   id, hchild, GetLastError ());
 #endif
 
@@ -449,9 +381,8 @@ handle_output_debug_string (DWORD id, LPVOID p, unsigned mask, FILE *ofile)
     {
       DWORD new_flag = 1;
       if (!WriteProcessMemory (hchild, (LPVOID) n, &new_flag,
-			       sizeof (new_flag), &nbytes))
-	error (0,
-	       "couldn't write strace flag to subprocess, windows error %d",
+			      sizeof (new_flag), &nbytes))
+	error (0, "couldn't write strace flag to subprocess, windows error %d",
 	       GetLastError ());
       return;
     }
@@ -459,9 +390,9 @@ handle_output_debug_string (DWORD id, LPVOID p, unsigned mask, FILE *ofile)
   char *origs = s;
 
   if (mask & n)
-    /* got it */ ;
+    /* got it */;
   else if (!(mask & _STRACE_ALL) || (n & _STRACE_NOTALL))
-    return;			/* This should not be included in "all" output */
+    return;		/* This should not be included in "all" output */
 
   DWORD dusecs, usecs;
   char *ptusec, *ptrest;
@@ -519,7 +450,7 @@ handle_output_debug_string (DWORD id, LPVOID p, unsigned mask, FILE *ofile)
 	{
 	  for (i = 0; i < child->nfields; i++)
 	    if ((news = strchr (news, ' ')) == NULL)
-	      break;		// Should never happen
+	      break; 	// Should never happen
 	    else
 	      news++;
 
@@ -531,10 +462,8 @@ handle_output_debug_string (DWORD id, LPVOID p, unsigned mask, FILE *ofile)
 	      if (*s == '*')
 		{
 		  SYSTEMTIME *st = syst (child->start_time);
-		  fprintf (ofile,
-			   "Date/Time:    %d-%02d-%02d %02d:%02d:%02d\n",
-			   st->wYear, st->wMonth, st->wDay, st->wHour,
-			   st->wMinute, st->wSecond);
+		  fprintf (ofile, "Date/Time:    %d-%02d-%02d %02d:%02d:%02d\n",
+			   st->wYear, st->wMonth, st->wDay, st->wHour, st->wMinute, st->wSecond);
 		  child->saw_stars++;
 		}
 	    }
@@ -545,7 +474,7 @@ handle_output_debug_string (DWORD id, LPVOID p, unsigned mask, FILE *ofile)
   char intbuf[40];
 
   if (child->saw_stars < 2 || s != origs)
-    /* Nothing */ ;
+    /* Nothing */;
   else if (hhmmss)
     {
       s = ptrest - 9;
@@ -567,8 +496,7 @@ handle_output_debug_string (DWORD id, LPVOID p, unsigned mask, FILE *ofile)
   child->last_usecs = usecs;
   if (numerror || !output_winerror (ofile, s))
     fputs (s, ofile);
-  if (!bufsize)
-    fflush (ofile);
+  fflush (ofile);
 }
 
 static void
@@ -576,22 +504,10 @@ proc_child (unsigned mask, FILE *ofile)
 {
   DEBUG_EVENT ev;
   int processes = 0;
-  time_t cur_time, last_time;
-
   SetThreadPriority (GetCurrentThread (), THREAD_PRIORITY_HIGHEST);
-  last_time = time (NULL);
   while (1)
     {
       BOOL debug_event = WaitForDebugEvent (&ev, 1000);
-      DWORD status = DBG_CONTINUE;
-
-      if (bufsize && flush_period > 0 &&
-	  (cur_time = time (NULL)) >= last_time + flush_period)
-	{
-	  last_time = cur_time;
-	  fflush (ofile);
-	}
-
       if (!debug_event)
 	continue;
 
@@ -600,11 +516,15 @@ proc_child (unsigned mask, FILE *ofile)
 	case CREATE_PROCESS_DEBUG_EVENT:
 	  if (ev.u.CreateProcessInfo.hFile)
 	    CloseHandle (ev.u.CreateProcessInfo.hFile);
+	  if (ev.u.CreateProcessInfo.hThread)
+	    CloseHandle (ev.u.CreateProcessInfo.hThread);
 	  add_child (ev.dwProcessId, ev.u.CreateProcessInfo.hProcess);
 	  processes++;
 	  break;
 
 	case CREATE_THREAD_DEBUG_EVENT:
+	  if (ev.u.CreateThread.hThread)
+	    CloseHandle (ev.u.CreateThread.hThread);
 	  break;
 
 	case LOAD_DLL_DEBUG_EVENT:
@@ -621,20 +541,9 @@ proc_child (unsigned mask, FILE *ofile)
 	case EXIT_PROCESS_DEBUG_EVENT:
 	  remove_child (ev.dwProcessId);
 	  break;
-	case EXCEPTION_DEBUG_EVENT:
-	  if (ev.u.Exception.ExceptionRecord.ExceptionCode !=
-	      STATUS_BREAKPOINT)
-	    {
-	      status = DBG_EXCEPTION_NOT_HANDLED;
-#if 0
-	      fprintf (stderr, "exception %p at %p\n",
-		       ev.u.Exception.ExceptionRecord.ExceptionCode,
-		       ev.u.Exception.ExceptionRecord.ExceptionAddress);
-#endif
-	    }
-	  break;
 	}
-      if (!ContinueDebugEvent (ev.dwProcessId, ev.dwThreadId, status))
+      if (!ContinueDebugEvent (ev.dwProcessId, ev.dwThreadId,
+				DBG_CONTINUE))
 	error (0, "couldn't continue debug event, windows error %d",
 	       GetLastError ());
       if (ev.dwDebugEventCode == EXIT_PROCESS_DEBUG_EVENT && --processes == 0)
@@ -643,216 +552,19 @@ proc_child (unsigned mask, FILE *ofile)
 }
 
 static void
-dostrace (unsigned mask, FILE *ofile, pid_t pid, char **argv)
+dostrace (unsigned mask, FILE *ofile, char **argv)
 {
-  if (*argv && pid)
-    error (0, "can't use -p with program argument");
-  if (!pid)
-    create_child (argv);
-  else
-    attach_process (pid);
+  create_child (argv);
   proc_child (mask, ofile);
 
   return;
 }
 
-typedef struct tag_mask_mnemonic
-{
-  unsigned long val;
-  const char *text;
-}
-mask_mnemonic;
-
-static const mask_mnemonic mnemonic_table[] = {
-  {_STRACE_ALL, "all"},
-  {_STRACE_FLUSH, "flush"},
-  {_STRACE_INHERIT, "inherit"},
-  {_STRACE_UHOH, "uhoh"},
-  {_STRACE_SYSCALL, "syscall"},
-  {_STRACE_STARTUP, "startup"},
-  {_STRACE_DEBUG, "debug"},
-  {_STRACE_PARANOID, "paranoid"},
-  {_STRACE_TERMIOS, "termios"},
-  {_STRACE_SELECT, "select"},
-  {_STRACE_WM, "wm"},
-  {_STRACE_SIGP, "sigp"},
-  {_STRACE_MINIMAL, "minimal"},
-  {_STRACE_EXITDUMP, "exitdump"},
-  {_STRACE_SYSTEM, "system"},
-  {_STRACE_NOMUTEX, "nomutex"},
-  {_STRACE_MALLOC, "malloc"},
-  {_STRACE_THREAD, "thread"},
-  {0, NULL}
-};
-
-static unsigned long
-mnemonic2ul (const char *nptr, char **endptr)
-{
-  // Look up mnemonic in table, return value.
-  // *endptr = ptr to char that breaks match.
-  const mask_mnemonic *mnp = mnemonic_table;
-
-  while (mnp->text != NULL)
-    {
-      if (strcmp (mnp->text, nptr) == 0)
-	{
-	  // Found a match.
-	  if (endptr != NULL)
-	    {
-	      *endptr = ((char *) nptr) + strlen (mnp->text);
-	    }
-	  return mnp->val;
-	}
-      mnp++;
-    }
-
-  // Didn't find it.
-  if (endptr != NULL)
-    {
-      *endptr = (char *) nptr;
-    }
-  return 0;
-}
-
-static unsigned long
-parse_mask (const char *ms, char **endptr)
-{
-  const char *p = ms;
-  char *newp;
-  unsigned long retval = 0, thisval;
-  const size_t bufsize = 16;
-  char buffer[bufsize];
-  size_t len;
-
-  while (*p != '\0')
-    {
-      // First extract the term, terminate it, and lowercase it.
-      strncpy (buffer, p, bufsize);
-      buffer[bufsize - 1] = '\0';
-      len = strcspn (buffer, "+,\0");
-      buffer[len] = '\0';
-      strlwr (buffer);
-
-      // Check if this is a mnemonic.  We have to do this first or strtoul()
-      // will false-trigger on anything starting with "a" through "f".
-      thisval = mnemonic2ul (buffer, &newp);
-      if (buffer == newp)
-	{
-	  // This term isn't mnemonic, check if it's hex.
-	  thisval = strtoul (buffer, &newp, 16);
-	  if (newp != buffer + len)
-	    {
-	      // Not hex either, syntax error.
-	      *endptr = (char *) p;
-	      return 0;
-	    }
-	}
-
-      p += len;
-      retval += thisval;
-
-      // Handle operators
-      if (*p == '\0')
-	break;
-      if ((*p == '+') || (*p == ','))
-	{
-	  // For now these both equate to addition/ORing.  Until we get
-	  // fancy and add things like "all-<something>", all we need do is
-	  // continue the looping.
-	  p++;
-	  continue;
-	}
-      else
-	{
-	  // Syntax error
-	  *endptr = (char *) p;
-	  return 0;
-	}
-    }
-
-  *endptr = (char *) p;
-  return retval;
-}
-
-static void
-usage ()
-{
-  fprintf (stderr, "\
-Usage: strace [OPTIONS] <command-line>\n\
-  -b, --buffer-size=SIZE       set size of output file buffer\n\
-  -d, --no-delta               don't display the delta-t microsecond timestamp\n\
-  -f, --trace-children         also trace forked child processes\n\
-  -h, --help                   display this help info\n\
-  -m, --mask=MASK              set message filter mask\n\
-  -o, --output=FILENAME        set output file to FILENAME\n\
-  -p, --pid=n                  attach to executing program with cygwin pid n\n\
-  -n, --crack-error-numbers    output descriptive text instead of error\n\
-                               numbers for Windows errors\n\
-  -S, --flush-period=PERIOD    flush buffered strace output every PERIOD secs\n\
-  -t, --timestamp              use an absolute hh:mm:ss timestamp insted of the\n\
-                               default microsecond timestamp.  Implies -d\n\
-  -v, --version                display version info\n\
-  -w, --new-window             spawn program under test in a new window\n\
-\n\
-    MASK can be any combination of the following mnemonics and/or hex values\n\
-    (0x is optional).  Combine masks with '+' or ',' like so:\n\
-\n\
-                      --mask=wm+system,malloc+0x00800\n\
-\n\
-    Mnemonic Hex     Corresponding Def  Description\n\
-    =========================================================================\n\
-    all      0x00001 (_STRACE_ALL)      All strace messages.\n\
-    flush    0x00002 (_STRACE_FLUSH)    Flush output buffer after each message.\n\
-    inherit  0x00004 (_STRACE_INHERIT)  Children inherit mask from parent.\n\
-    uhoh     0x00008 (_STRACE_UHOH)     Unusual or weird phenomenon.\n\
-    syscall  0x00010 (_STRACE_SYSCALL)  System calls.\n\
-    startup  0x00020 (_STRACE_STARTUP)  argc/envp printout at startup.\n\
-    debug    0x00040 (_STRACE_DEBUG)    Info to help debugging. \n\
-    paranoid 0x00080 (_STRACE_PARANOID) Paranoid info.\n\
-    termios  0x00100 (_STRACE_TERMIOS)  Info for debugging termios stuff.\n\
-    select   0x00200 (_STRACE_SELECT)   Info on ugly select internals.\n\
-    wm       0x00400 (_STRACE_WM)       Trace Windows msgs (enable _strace_wm).\n\
-    sigp     0x00800 (_STRACE_SIGP)     Trace signal and process handling.\n\
-    minimal  0x01000 (_STRACE_MINIMAL)  Very minimal strace output.\n\
-    exitdump 0x04000 (_STRACE_EXITDUMP) Dump strace cache on exit.\n\
-    system   0x08000 (_STRACE_SYSTEM)   Serious error which goes to console and log.\n\
-    nomutex  0x10000 (_STRACE_NOMUTEX)  Don't use mutex for synchronization.\n\
-    malloc   0x20000 (_STRACE_MALLOC)   Trace malloc calls.\n\
-    thread   0x40000 (_STRACE_THREAD)   Thread-locking calls.\n\
-");
-}
-
-static void
-version ()
-{
-  fputs (version_string + 4, stderr);
-}
-
-struct option longopts[] = {
-  {"buffer-size", required_argument, NULL, 'b'},
-  {"help", no_argument, NULL, 'h'},
-  {"flush-period", required_argument, NULL, 'S'},
-  {"mask", required_argument, NULL, 'm'},
-  {"new-window", no_argument, NULL, 'w'},
-  {"output", required_argument, NULL, 'o'},
-  {"no-delta", no_argument, NULL, 'd'},
-  {"pid", required_argument, NULL, 'p'},
-  {"timestamp", no_argument, NULL, 't'},
-  {"trace-children", no_argument, NULL, 'f'},
-  {"translate-error-numbers", no_argument, NULL, 'n'},
-  {"usecs", no_argument, NULL, 'u'},
-  {"version", no_argument, NULL, 'v'},
-  {NULL, 0, NULL, 0}
-};
-
-static const char *const opts = "b:dhfm:no:p:S:tuvw";
-
 int
-main (int argc, char **argv)
+main(int argc, char **argv)
 {
   unsigned mask = 0;
   FILE *ofile = NULL;
-  pid_t attach_pid = 0;
   int opt;
 
   if (!(pgm = strrchr (*argv, '\\')) && !(pgm = strrchr (*argv, '/')))
@@ -860,37 +572,14 @@ main (int argc, char **argv)
   else
     pgm++;
 
-  while ((opt = getopt_long (argc, argv, opts, longopts, NULL)) != EOF)
+  while ((opt = getopt (argc, argv, "m:o:fndut")) != EOF)
     switch (opt)
       {
-      case 'b':
-	bufsize = atoi (optarg);
-	break;
-      case 'd':
-	delta ^= 1;
-	break;
       case 'f':
 	forkdebug ^= 1;
 	break;
-      case 'h':
-	// Print help and exit
-	usage ();
-	return 1;
-	break;
       case 'm':
-	{
-	  char *endptr;
-	  mask = parse_mask (optarg, &endptr);
-	  if (*endptr != '\0')
-	    {
-	      // Bad mask expression.
-	      error (0, "syntax error in mask expression \"%s\" near \
-character #%d.\n", optarg, (int) (endptr - optarg), endptr);
-	    }
-	break;
-	}
-      case 'n':
-	numerror ^= 1;
+	mask = strtoul (optarg, NULL, 16);
 	break;
       case 'o':
 	if ((ofile = fopen (optarg, "w")) == NULL)
@@ -899,39 +588,26 @@ character #%d.\n", optarg, (int) (endptr - optarg), endptr);
 	(void) fcntl (fileno (ofile), F_SETFD, 0);
 #endif
 	break;
-      case 'p':
-	attach_pid = strtol (optarg, NULL, 10);
-	break;
-      case 'S':
-	flush_period = strtol (optarg, NULL, 10);
+      case 'n':
+	numerror ^= 1;
 	break;
       case 't':
 	hhmmss ^= 1;
 	break;
+      case 'd':
+	delta ^= 1;
+	break;
       case 'u':
-	// FIXME: currently unimplemented
 	usecs ^= 1;
-	break;
-      case 'v':
-	// Print version info and exit
-	version ();
-	return 1;
-	break;
-      case 'w':
-	new_window ^= 1;
-	break;
       }
 
   if (!mask)
     mask = 1;
 
-  if (bufsize)
-    setvbuf (ofile, (char *) alloca (bufsize), _IOFBF, bufsize);
-
   if (!ofile)
     ofile = stdout;
 
-  dostrace (mask, ofile, attach_pid, argv + optind);
+  dostrace (mask, ofile, argv + optind);
 }
 
 #undef CloseHandle
@@ -940,7 +616,7 @@ static BOOL
 close_handle (HANDLE h, DWORD ok)
 {
   child_list *c;
-  for (c = &children; (c = c->next) != NULL;)
+  for (c = &children; (c = c->next) != NULL; )
     if (c->hproc == h && c->id != ok)
       error (0, "Closing child handle %p", h);
   return CloseHandle (h);

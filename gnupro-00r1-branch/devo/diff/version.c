@@ -2,4 +2,4 @@
 
 #include <config.h>
 
-char const version_string[] = "2.7-gnupro-00r1p1";
+char const version_string[] = "2.7-gnupro-00r1";

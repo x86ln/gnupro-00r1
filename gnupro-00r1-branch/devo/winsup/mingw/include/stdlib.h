@@ -15,12 +15,12 @@
  *
  *  This code is distributed in the hope that it will be useful but
  *  WITHOUT ANY WARRANTY. ALL WARRANTIES, EXPRESS OR IMPLIED ARE HEREBY
- *  DISCLAIMED. This includes but is not limited to warranties of
+ *  DISCLAMED. This includes but is not limited to warranties of
  *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
  *
- * $Revision: 1.7.6.1 $
- * $Author: release $
- * $Date: 2003/02/04 03:02:13 $
+ * $Revision: 1.7 $
+ * $Author: cgf $
+ * $Date: 2000/06/22 19:09:50 $
  *
  */
 
@@ -48,7 +48,7 @@
  * These values may be used as exit status codes.
  */
 #define	EXIT_SUCCESS	0
-#define	EXIT_FAILURE	1
+#define	EXIT_FAILURE	-1
 
 /*
  * Definitions for path name functions.
@@ -150,8 +150,8 @@ int*	__doserrno(void);
  */
 
 #ifdef __MSVCRT__
-  extern char *** __p__environ(void);
-  extern wchar_t *** __p__wenviron(void);
+  extern char *** __p__environ();
+  extern wchar_t *** __p__wenviron();
 # define _environ (*__p__environ())
 # define _wenviron (*__p__wenviron())
 #else /* ! __MSVCRT__ */
@@ -252,24 +252,6 @@ __MINGW_IMPORT unsigned int	_winminor_dll;
 
 #endif
 
-#if defined  __MSVCRT__
-/* although the _pgmptr is exported as DATA,
- * be safe and use the access function __p__pgmptr() to get it. */
-char**  __p__pgmptr(void);
-#define _pgmptr     (*__p__pgmptr())
-wchar_t**  __p__wpgmptr(void);
-#define _wpgmptr    (*__p__wpgmptr())
-#else /* ! __MSVCRT__ */
-# ifndef __DECLSPEC_SUPPORTED
-  extern char** __imp__pgmptr_dll;
-# define _pgmptr (*__imp__pgmptr_dll)
-# else /* __DECLSPEC_SUPPORTED */
- __MINGW_IMPORT char* _pgmptr_dll;
-# define _pgmptr _pgmptr_dll
-# endif /* __DECLSPEC_SUPPORTED */
-/* no wide version in CRTDLL */
-#endif /* __MSVCRT__ */
-
 #endif /* Not __STRICT_ANSI__ */
 
 #ifdef	__GNUC__
@@ -281,8 +263,6 @@ wchar_t**  __p__wpgmptr(void);
 double	atof	(const char*);
 int	atoi	(const char*);
 long	atol	(const char*);
-int	_wtoi (const wchar_t *);
-long _wtol (const wchar_t *);
 
 double	strtod	(const char*, char**);
 double	wcstod	(const wchar_t*, wchar_t**);
@@ -349,13 +329,11 @@ void	_sleep (unsigned long);
 
 void	_exit	(int) _ATTRIB_NORETURN;
 
-/* _onexit is MS extension. Use atexit for portability.  */
-typedef  int (* _onexit_t)(void); 
-_onexit_t _onexit( _onexit_t );
-
 int	_putenv	(const char*);
 void	_searchenv (const char*, const char*, char*);
 
+char*	_itoa (int, char*, int);
+char*	_ltoa (long, char*, int);
 
 char*	_ecvt (double, int, int*, int*);
 char*	_fcvt (double, int, int*, int*);
@@ -364,30 +342,17 @@ char*	_gcvt (double, int, char*);
 void	_makepath (char*, const char*, const char*, const char*, const char*);
 void	_splitpath (const char*, char*, char*, char*, char*);
 char*	_fullpath (char*, const char*, size_t);
+int	_wtoi (const wchar_t *);
+long	_wtol (const wchar_t *);
 
-
-char*	_itoa (int, char*, int);
-char*	_ltoa (long, char*, int);
-char*   _ultoa(unsigned long, char*, int);
-wchar_t*  _itow (int, wchar_t*, int);
-wchar_t*  _ltow (long, wchar_t*, int);
-wchar_t*  _ultow (unsigned long, wchar_t*, int);
-
-#ifdef __MSVCRT__
-__int64	_atoi64(const char *);
 char*	_i64toa(__int64, char *, int);
 char*	_ui64toa(unsigned __int64, char *, int);
-__int64	_wtoi64(const wchar_t *);
+__int64	_atoi64(const char *);
+
 wchar_t* _i64tow(__int64, wchar_t *, int);
 wchar_t* _ui64tow(unsigned __int64, wchar_t *, int);
+__int64	_wtoi64(const wchar_t *);
 
-wchar_t* _wgetenv(const wchar_t*);
-int	 _wputenv(const wchar_t*);
-void	_wsearchenv(const wchar_t*, const wchar_t*, wchar_t*);
-void    _wmakepath(wchar_t*, const wchar_t*, const wchar_t*, const wchar_t*, const wchar_t*);
-void	_wsplitpath (const wchar_t*, wchar_t*, wchar_t*, wchar_t*, wchar_t*);
-wchar_t*    _wfullpath (wchar_t*, const wchar_t*, size_t);
-#endif
 
 #ifndef	_NO_OLDNAMES
 

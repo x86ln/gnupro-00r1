@@ -1,6 +1,6 @@
 /* select.cc
 
-   Copyright 1996, 1997, 1998, 1999, 2000, 2001 Red Hat, Inc.
+   Copyright 1996, 1997, 1998, 1999, 2000 Cygnus Solutions.
 
    Written by Christopher Faylor of Cygnus Solutions
    cgf@cygnus.com
@@ -18,31 +18,21 @@ details. */
  */
 
 #define  __INSIDE_CYGWIN_NET__
+#define Win32_Winsock
 
-#include "winsup.h"
 #include <errno.h>
 #include <sys/socket.h>
 #include <stdlib.h>
 #include <sys/time.h>
 
+#include "winsup.h"
 #include <wingdi.h>
 #include <winuser.h>
 #include <netdb.h>
 #include <unistd.h>
 #include <stdio.h>
-#define USE_SYS_TYPES_FD_SET
 #include <winsock.h>
 #include "select.h"
-#include "cygerrno.h"
-#include "security.h"
-#include "fhandler.h"
-#include "path.h"
-#include "dtable.h"
-#include "cygheap.h"
-#include "sync.h"
-#include "sigproc.h"
-#include "perthread.h"
-#include "tty.h"
 
 /*
  * All these defines below should be in sys/types.h
@@ -69,7 +59,7 @@ typedef long fd_mask;
 
 #define unix_fd_set fd_set
 
-#define NULL_fd_set ((fd_set *) NULL)
+#define NULL_fd_set ((fd_set *)NULL)
 #define sizeof_fd_set(n) \
   ((unsigned) (NULL_fd_set->fds_bits + unix_howmany((n), UNIX_NFDBITS)))
 #define UNIX_FD_SET(n, p) \
@@ -81,15 +71,33 @@ typedef long fd_mask;
 #define UNIX_FD_ZERO(p, n) \
   bzero ((caddr_t)(p), sizeof_fd_set ((n)))
 
-#define allocfd_set(n) ((fd_set *) memset (alloca (sizeof_fd_set (n)), 0, sizeof_fd_set (n)))
+#define allocfd_set(n) ((fd_set *) alloca (sizeof_fd_set (n)))
 #define copyfd_set(to, from, n) memcpy (to, from, sizeof_fd_set (n));
+
+/* Make a fhandler_foo::ready_for_ready method.
+   Assumption: The "ready_for_read" methods are called with one level of
+   signal blocking. */
+#define MAKEready(what) \
+int \
+fhandler_##what::ready_for_read (int fd, DWORD howlong, int ignra) \
+{ \
+  select_record me (this); \
+  me.fd = fd; \
+  (void) select_read (&me); \
+  while (!peek_##what (&me, ignra) && howlong == INFINITE) \
+    if (fd >= 0 && dtable.not_open (fd)) \
+      break; \
+    else if (WaitForSingleObject (signal_arrived, 10) == WAIT_OBJECT_0) \
+      break; \
+  return me.read_ready; \
+}
 
 #define set_handle_or_return_if_not_open(h, s) \
   h = (s)->fh->get_handle (); \
-  if (cygheap->fdtab.not_open ((s)->fd)) \
+  if (dtable.not_open ((s)->fd)) \
     { \
-      (s)->saw_error = true; \
-      set_sig_errno (EBADF); \
+      (s)->saw_error = TRUE; \
+      set_errno (EBADF); \
       return -1; \
     } \
 
@@ -97,25 +105,42 @@ typedef long fd_mask;
  */
 extern "C"
 int
-cygwin_select (int maxfds, fd_set *readfds, fd_set *writefds, fd_set *exceptfds,
-	       struct timeval *to)
+cygwin_select (int n, fd_set *readfds, fd_set *writefds, fd_set *exceptfds,
+		     struct timeval *to)
 {
   select_stuff sel;
-  fd_set *dummy_readfds = allocfd_set (maxfds);
-  fd_set *dummy_writefds = allocfd_set (maxfds);
-  fd_set *dummy_exceptfds = allocfd_set (maxfds);
+  fd_set *dummy_readfds = allocfd_set (n);
+  fd_set *dummy_writefds = allocfd_set (n);
+  fd_set *dummy_exceptfds = allocfd_set (n);
   sigframe thisframe (mainthread);
 
-  select_printf ("%d, %p, %p, %p, %p", maxfds, readfds, writefds, exceptfds, to);
+#if 0
+  if (n > FD_SETSIZE)
+    {
+      set_errno (EINVAL);
+      return -1;
+    }
+#endif
+
+  select_printf ("%d, %p, %p, %p, %p", n, readfds, writefds, exceptfds, to);
 
   if (!readfds)
-    readfds = dummy_readfds;
+    {
+      UNIX_FD_ZERO (dummy_readfds, n);
+      readfds = dummy_readfds;
+    }
   if (!writefds)
-    writefds = dummy_writefds;
+    {
+      UNIX_FD_ZERO (dummy_writefds, n);
+      writefds = dummy_writefds;
+    }
   if (!exceptfds)
-    exceptfds = dummy_exceptfds;
+    {
+      UNIX_FD_ZERO (dummy_exceptfds, n);
+      exceptfds = dummy_exceptfds;
+    }
 
-  for (int i = 0; i < maxfds; i++)
+  for (int i = 0; i < n; i++)
     if (!sel.test_and_set (i, readfds, writefds, exceptfds))
       {
 	select_printf ("aborting due to test_and_set error");
@@ -134,12 +159,6 @@ cygwin_select (int maxfds, fd_set *readfds, fd_set *writefds, fd_set *exceptfds,
 
   select_printf ("sel.always_ready %d", sel.always_ready);
 
-  int timeout = 0;
-  /* Allocate some fd_set structures using the number of fds as a guide. */
-  fd_set *r = allocfd_set (maxfds);
-  fd_set *w = allocfd_set (maxfds);
-  fd_set *e = allocfd_set (maxfds);
-
   /* Degenerate case.  No fds to wait for.  Just wait. */
   if (sel.start.next == NULL)
     {
@@ -149,41 +168,33 @@ cygwin_select (int maxfds, fd_set *readfds, fd_set *writefds, fd_set *exceptfds,
 	  set_sig_errno (EINTR);
 	  return -1;
 	}
-      timeout = 1;
+      return 0;
     }
-  else if (sel.always_ready || ms == 0)
-    /* Don't bother waiting. */;
-  else if ((timeout = sel.wait (r, w, e, ms) < 0))
-    return -1;	/* some kind of error */
 
-  sel.cleanup ();
-  copyfd_set (readfds, r, maxfds);
-  copyfd_set (writefds, w, maxfds);
-  copyfd_set (exceptfds, e, maxfds);
-  return timeout ? 0 : sel.poll (readfds, writefds, exceptfds);
+  /* If one of the selected fds is "always ready" just poll everything and return
+     the result.  There is no need to wait. */
+  if (sel.always_ready || ms == 0)
+    {
+      UNIX_FD_ZERO (readfds, n);
+      UNIX_FD_ZERO (writefds, n);
+      UNIX_FD_ZERO (exceptfds, n);
+      return sel.poll (readfds, writefds, exceptfds);
+    }
+
+  /* Wait for an fd to come alive */
+  return sel.wait (readfds, writefds, exceptfds, ms);
 }
 
-/* Call cleanup functions for all inspected fds.  Gets rid of any
-   executing threads. */
-void
-select_stuff::cleanup ()
+/* Cleanup */
+select_stuff::~select_stuff ()
 {
   select_record *s = &start;
 
   select_printf ("calling cleanup routines");
   while ((s = s->next))
     if (s->cleanup)
-      {
-	s->cleanup (s, this);
-	s->cleanup = NULL;
-      }
-}
+      s->cleanup (s, this);
 
-/* Destroy all storage associated with select stuff. */
-select_stuff::~select_stuff ()
-{
-  cleanup ();
-  select_record *s = &start;
   select_record *snext = start.next;
 
   select_printf ("deleting select records");
@@ -200,24 +211,36 @@ select_stuff::test_and_set (int i, fd_set *readfds, fd_set *writefds,
 			    fd_set *exceptfds)
 {
   select_record *s = NULL;
-  if (UNIX_FD_ISSET (i, readfds) && (s = cygheap->fdtab.select_read (i, s)) == NULL)
+  if (UNIX_FD_ISSET (i, readfds) && (s = dtable.select_read (i, s)) == NULL)
     return 0; /* error */
-  if (UNIX_FD_ISSET (i, writefds) && (s = cygheap->fdtab.select_write (i, s)) == NULL)
+  if (UNIX_FD_ISSET (i, writefds) && (s = dtable.select_write (i, s)) == NULL)
     return 0; /* error */
-  if (UNIX_FD_ISSET (i, exceptfds) && (s = cygheap->fdtab.select_except (i, s)) == NULL)
+  if (UNIX_FD_ISSET (i, exceptfds) && (s = dtable.select_except (i, s)) == NULL)
     return 0; /* error */
   if (s == NULL)
     return 1; /* nothing to do */
 
   if (s->read_ready || s->write_ready || s->except_ready)
-    always_ready = true;
+    always_ready = TRUE;
 
   if (s->windows_handle || s->windows_handle || s->windows_handle)
-    windows_used = true;
+    windows_used = TRUE;
 
   s->next = start.next;
   start.next = s;
   return 1;
+}
+
+/* Poll every fd in the select chain.  Set appropriate fd in mask. */
+int
+select_stuff::poll (fd_set *readfds, fd_set *writefds, fd_set *exceptfds)
+{
+  int n = 0;
+  select_record *s = &start;
+  while ((s = s->next))
+    n += s->poll (s, readfds, writefds, exceptfds);
+  select_printf ("returning %d", n);
+  return n;
 }
 
 /* The heart of select.  Waits for an fd to do something interesting. */
@@ -229,18 +252,12 @@ select_stuff::wait (fd_set *readfds, fd_set *writefds, fd_set *exceptfds,
   HANDLE w4[MAXIMUM_WAIT_OBJECTS];
   select_record *s = &start;
   int m = 0;
-  int res = 0;
 
   w4[m++] = signal_arrived;  /* Always wait for the arrival of a signal. */
   /* Loop through the select chain, starting up anything appropriate and
      counting the number of active fds. */
   while ((s = s->next))
     {
-      if (m > MAXIMUM_WAIT_OBJECTS)
-	{
-	  set_sig_errno (EINVAL);
-	  return -1;
-	}
       if (!s->startup (s, this))
 	{
 	  __seterrno ();
@@ -256,9 +273,17 @@ select_stuff::wait (fd_set *readfds, fd_set *writefds, fd_set *exceptfds,
       continue;
     }
 
+  int n = m - 1;
   DWORD start_time = GetTickCount ();	/* Record the current time for later use. */
 
-  debug_printf ("m %d, ms %u", m, ms);
+  /* Allocate some fd_set structures using the number of fds as a guide. */
+  fd_set *r = allocfd_set (n);
+  fd_set *w = allocfd_set (n);
+  fd_set *e = allocfd_set (n);
+  UNIX_FD_ZERO (r, n);
+  UNIX_FD_ZERO (w, n);
+  UNIX_FD_ZERO (e, n);
+  debug_printf ("n %d, ms %u", n, ms);
   for (;;)
     {
       if (!windows_used)
@@ -278,23 +303,18 @@ select_stuff::wait (fd_set *readfds, fd_set *writefds, fd_set *exceptfds,
 	  return -1;
 	case WAIT_TIMEOUT:
 	  select_printf ("timed out");
-	  res = 1;
 	  goto out;
       }
 
       select_printf ("woke up.  wait_ret %d.  verifying", wait_ret);
       s = &start;
       int gotone = FALSE;
-      /* Some types of object (e.g., consoles) wake up on "inappropriate" events
-	 like mouse movements.  The verify function will detect these situations.
-	 If it returns false, then this wakeup was a false alarm and we should go
-	 back to waiting. */
       while ((s = s->next))
 	if (s->saw_error)
 	  return -1;		/* Somebody detected an error */
 	else if ((((wait_ret >= m && s->windows_handle) || s->h == w4[wait_ret])) &&
-	    s->verify (s, readfds, writefds, exceptfds))
-	  gotone = true;
+	    s->verify (s, r, w, e))
+	  gotone = TRUE;
 
       select_printf ("gotone %d", gotone);
       if (gotone)
@@ -319,13 +339,16 @@ select_stuff::wait (fd_set *readfds, fd_set *writefds, fd_set *exceptfds,
     }
 
 out:
-  select_printf ("returning %d", res);
-  return res;
+  copyfd_set (readfds, r, n);
+  copyfd_set (writefds, w, n);
+  copyfd_set (exceptfds, e, n);
+
+  return poll (readfds, writefds, exceptfds);
 }
 
 static int
 set_bits (select_record *me, fd_set *readfds, fd_set *writefds,
-	  fd_set *exceptfds)
+	   fd_set *exceptfds)
 {
   int ready = 0;
   select_printf ("me %p, testing fd %d (%s)", me, me->fd, me->fh->get_name ());
@@ -339,26 +362,13 @@ set_bits (select_record *me, fd_set *readfds, fd_set *writefds,
       UNIX_FD_SET (me->fd, writefds);
       ready++;
     }
-  if (me->except_selected && me->except_ready)
+  if (me->except_ready && me->except_ready)
     {
       UNIX_FD_SET (me->fd, exceptfds);
       ready++;
     }
   select_printf ("ready %d", ready);
   return ready;
-}
-
-/* Poll every fd in the select chain.  Set appropriate fd in mask. */
-int
-select_stuff::poll (fd_set *readfds, fd_set *writefds, fd_set *exceptfds)
-{
-  int n = 0;
-  select_record *s = &start;
-  while ((s = s->next))
-    n += (!s->peek || s->peek (s, true)) ?
-	 set_bits (s, readfds, writefds, exceptfds) : 0;
-  select_printf ("returning %d", n);
-  return n;
 }
 
 static int
@@ -387,7 +397,7 @@ no_verify (select_record *, fd_set *, fd_set *, fd_set *)
 }
 
 static int
-peek_pipe (select_record *s, bool from_select)
+peek_pipe (select_record *s, int ignra)
 {
   int n = 0;
   int gotone = 0;
@@ -395,15 +405,6 @@ peek_pipe (select_record *s, bool from_select)
 
   HANDLE h;
   set_handle_or_return_if_not_open (h, s);
-
-  /* pipes require a guard mutex to guard against the situation where multiple
-     readers are attempting to read from the same pipe.  In this scenario, it
-     is possible for PeekNamedPipe to report available data to two readers but
-     only one will actually get the data.  This will result in the other reader
-     entering fhandler_base::raw_read and blocking indefinitely in an interruptible
-     state.  This causes things like "make -j2" to hang.  So, for the non-select case
-     we use the pipe mutex, if it is available. */
-  HANDLE guard_mutex = from_select ? NULL : fh->get_guard ();
 
   /* Don't perform complicated tests if we don't need to. */
   if (!s->read_selected && !s->except_selected)
@@ -417,88 +418,65 @@ peek_pipe (select_record *s, bool from_select)
 	  gotone = 1;
 	  goto out;
 	}
-
-      switch (fh->get_device ())
+      if (fh->bg_check (SIGTTIN) <= 0)
 	{
-	case FH_PTYM:
-	case FH_TTYM:
-	  if (((fhandler_pty_master *)fh)->need_nl)
-	    {
-	      gotone = s->read_ready = true;
-	      goto out;
-	    }
-	  break;
-	default:
-	  if (fh->get_readahead_valid ())
-	    {
-	      select_printf ("readahead");
-	      gotone = s->read_ready = true;
-	      goto out;
-	    }
+	  gotone = s->read_ready = 1;
+	  goto out;
 	}
 
-      if (fh->bg_check (SIGTTIN) <= bg_eof)
+      if (!ignra && fh->get_device () != FH_PTYM && fh->get_device () != FH_TTYM &&
+	  fh->get_readahead_valid ())
 	{
-	  gotone = s->read_ready = true;
+	  select_printf ("readahead");
+	  gotone = s->read_ready = 1;
 	  goto out;
 	}
     }
 
-  if (fh->get_device () == FH_PIPEW)
-    /* nothing */;
-  else if (!PeekNamedPipe (h, NULL, 0, NULL, (DWORD *) &n, NULL))
+  if (fh->get_device() != FH_PIPEW &&
+      !PeekNamedPipe (h, NULL, 0, NULL, (DWORD *) &n, NULL))
     {
       select_printf ("%s, PeekNamedPipe failed, %E", fh->get_name ());
       n = -1;
     }
-  else if (!n || !guard_mutex)
-    /* no guard mutex or nothing to read fromt he pipe. */;
-  else if (WaitForSingleObject (guard_mutex, 0) != WAIT_OBJECT_0)
-    {
-      select_printf ("%s, couldn't get mutex %p, %E", fh->get_name (),
-		     guard_mutex);
-      n = 0;
-    }
-  else
-    {
-      /* Now that we have the mutex, make sure that no one else has snuck
-	 in and grabbed the data that we originally saw. */
-      if (!PeekNamedPipe (h, NULL, 0, NULL, (DWORD *) &n, NULL))
-	{
-	  select_printf ("%s, PeekNamedPipe failed, %E", fh->get_name ());
-	  n = -1;
-	}
-      if (n <= 0)
-	ReleaseMutex (guard_mutex);	/* Oops.  We lost the race.  */
-    }
 
   if (n < 0)
     {
-      fh->set_eof ();		/* Flag that other end of pipe is gone */
       select_printf ("%s, n %d", fh->get_name (), n);
       if (s->except_selected)
-	gotone += s->except_ready = true;
+	gotone += s->except_ready = TRUE;
       if (s->read_selected)
-	gotone += s->read_ready = true;
+	gotone += s->read_ready = TRUE;
     }
   if (n > 0 && s->read_selected)
     {
       select_printf ("%s, ready for read", fh->get_name ());
-      gotone += s->read_ready = true;
+      gotone += s->read_ready = TRUE;
     }
   if (!gotone && s->fh->hit_eof ())
     {
       select_printf ("%s, saw EOF", fh->get_name ());
       if (s->except_selected)
-	gotone = s->except_ready = true;
+	gotone = s->except_ready = TRUE;
       if (s->read_selected)
-	gotone += s->read_ready = true;
+	gotone += s->read_ready = TRUE;
       select_printf ("saw eof on '%s'", fh->get_name ());
     }
 
 out:
   return gotone || s->write_ready;
 }
+
+static int
+poll_pipe (select_record *me, fd_set *readfds, fd_set *writefds,
+	   fd_set *exceptfds)
+{
+  return peek_pipe (me, 0) ?
+	 set_bits (me, readfds, writefds, exceptfds) :
+	 0;
+}
+
+MAKEready(pipe)
 
 static int start_thread_pipe (select_record *me, select_stuff *stuff);
 
@@ -521,8 +499,8 @@ thread_pipe (void *arg)
       while ((s = s->next))
 	if (s->startup == start_thread_pipe)
 	  {
-	    if (peek_pipe (s, true))
-	      gotone = true;
+	    if (peek_pipe (s, 0))
+	      gotone = TRUE;
 	    if (pi->stop_thread_pipe)
 	      {
 		select_printf ("stopping");
@@ -567,7 +545,7 @@ pipe_cleanup (select_record *, select_stuff *stuff)
   pipeinf *pi = (pipeinf *)stuff->device_specific[FHDEVN(FH_PIPE)];
   if (pi && pi->thread)
     {
-      pi->stop_thread_pipe = true;
+      pi->stop_thread_pipe = TRUE;
       WaitForSingleObject (pi->thread, INFINITE);
       CloseHandle (pi->thread);
       delete pi;
@@ -581,10 +559,9 @@ fhandler_pipe::select_read (select_record *s)
   if (!s)
     s = new select_record;
   s->startup = start_thread_pipe;
-  s->peek = peek_pipe;
+  s->poll = poll_pipe;
   s->verify = verify_ok;
-  s->read_selected = true;
-  s->read_ready = false;
+  s->read_selected = TRUE;
   s->cleanup = pipe_cleanup;
   return s;
 }
@@ -596,11 +573,11 @@ fhandler_pipe::select_write (select_record *s)
     {
       s = new select_record;
       s->startup = no_startup;
+      s->poll = poll_pipe;
       s->verify = no_verify;
     }
-  s->peek = peek_pipe;
-  s->write_selected = true;
-  s->write_ready = true;
+  s->write_selected = TRUE;
+  s->write_ready = TRUE;
   return s;
 }
 
@@ -610,16 +587,15 @@ fhandler_pipe::select_except (select_record *s)
   if (!s)
       s = new select_record;
   s->startup = start_thread_pipe;
-  s->peek = peek_pipe;
+  s->poll = poll_pipe;
   s->verify = verify_ok;
   s->cleanup = pipe_cleanup;
-  s->except_selected = true;
-  s->except_ready = false;
+  s->except_selected = TRUE;
   return s;
 }
 
 static int
-peek_console (select_record *me, bool)
+peek_console (select_record *me, int ignra)
 {
   extern const char * get_nonascii_key (INPUT_RECORD& input_rec, char *);
   fhandler_console *fh = (fhandler_console *)me->fh;
@@ -627,10 +603,10 @@ peek_console (select_record *me, bool)
   if (!me->read_selected)
     return me->write_ready;
 
-  if (fh->get_readahead_valid ())
+  if (!ignra && fh->get_readahead_valid ())
     {
       select_printf ("readahead");
-      return me->read_ready = true;
+      return me->read_ready = 1;
     }
 
   if (me->read_ready)
@@ -646,24 +622,17 @@ peek_console (select_record *me, bool)
   set_handle_or_return_if_not_open (h, me);
 
   for (;;)
-    if (fh->bg_check (SIGTTIN) <= bg_eof)
-      return me->read_ready = true;
+    if (fh->bg_check (SIGTTIN) <= 0)
+      return me->read_ready = 1;
     else if (!PeekConsoleInput (h, &irec, 1, &events_read) || !events_read)
       break;
     else
       {
 	if (irec.EventType == WINDOW_BUFFER_SIZE_EVENT)
 	  kill_pgrp (fh->tc->getpgid (), SIGWINCH);
-	else if (irec.EventType == MOUSE_EVENT &&
-		 (irec.Event.MouseEvent.dwEventFlags == 0 ||
-		  irec.Event.MouseEvent.dwEventFlags == DOUBLE_CLICK))
-	  {
-	    if (fh->mouse_aware ())
-	      return me->read_ready = true;
-	  }
-	else if (irec.EventType == KEY_EVENT && irec.Event.KeyEvent.bKeyDown == true &&
+	else if (irec.EventType == KEY_EVENT && irec.Event.KeyEvent.bKeyDown == TRUE &&
 		 (irec.Event.KeyEvent.uChar.AsciiChar || get_nonascii_key (irec, tmpbuf)))
-	  return me->read_ready = true;
+	  return me->read_ready = 1;
 
 	/* Read and discard the event */
 	ReadConsoleInput (h, &irec, 1, &events_read);
@@ -673,12 +642,15 @@ peek_console (select_record *me, bool)
 }
 
 static int
-verify_console (select_record *me, fd_set *rfds, fd_set *wfds,
-	      fd_set *efds)
+poll_console (select_record *me, fd_set *readfds, fd_set *writefds,
+	      fd_set *exceptfds)
 {
-  return peek_console (me, true);
+  return peek_console (me, 0) ?
+	 set_bits (me, readfds, writefds, exceptfds) :
+	 0;
 }
 
+MAKEready (console)
 
 select_record *
 fhandler_console::select_read (select_record *s)
@@ -687,14 +659,13 @@ fhandler_console::select_read (select_record *s)
     {
       s = new select_record;
       s->startup = no_startup;
-      s->verify = verify_console;
+      s->poll = poll_console;
+      s->verify = poll_console;
       set_cursor_maybe ();
     }
 
-  s->peek = peek_console;
   s->h = get_handle ();
-  s->read_selected = true;
-  s->read_ready = false;
+  s->read_selected = TRUE;
   return s;
 }
 
@@ -705,13 +676,13 @@ fhandler_console::select_write (select_record *s)
     {
       s = new select_record;
       s->startup = no_startup;
+      s->poll = poll_console;
       s->verify = no_verify;
       set_cursor_maybe ();
     }
 
-  s->peek = peek_console;
-  s->write_selected = true;
-  s->write_ready = true;
+  s->write_selected = TRUE;
+  s->write_ready = TRUE;
   return s;
 }
 
@@ -722,14 +693,24 @@ fhandler_console::select_except (select_record *s)
     {
       s = new select_record;
       s->startup = no_startup;
+      s->poll = poll_console;
       s->verify = no_verify;
       set_cursor_maybe ();
     }
 
-  s->peek = peek_console;
-  s->except_selected = true;
-  s->except_ready = false;
+  s->except_selected = TRUE;
   return s;
+}
+
+int
+fhandler_tty_common::ready_for_read (int fd, DWORD howlong, int ignra)
+{
+#if 0
+  if (myself->pgid && get_ttyp ()->getpgid () != myself->pgid &&
+	myself->ctty == ttynum) // background process?
+    return 1;	// Yes. Let read return an error
+#endif
+  return ((fhandler_pipe*)this)->fhandler_pipe::ready_for_read (fd, howlong, ignra);
 }
 
 select_record *
@@ -750,64 +731,6 @@ fhandler_tty_common::select_except (select_record *s)
   return ((fhandler_pipe *)this)->fhandler_pipe::select_except (s);
 }
 
-static int
-verify_tty_slave (select_record *me, fd_set *readfds, fd_set *writefds,
-	   fd_set *exceptfds)
-{
-  if (WaitForSingleObject (me->h, 0) == WAIT_OBJECT_0)
-    me->read_ready = true;
-  return set_bits (me, readfds, writefds, exceptfds);
-}
-
-select_record *
-fhandler_tty_slave::select_read (select_record *s)
-{
-  if (!s)
-    s = new select_record;
-  s->h = input_available_event;
-  s->startup = no_startup;
-  s->peek = peek_pipe;
-  s->verify = verify_tty_slave;
-  s->read_selected = true;
-  s->read_ready = false;
-  s->cleanup = NULL;
-  return s;
-}
-
-int
-fhandler_tty_slave::ready_for_read (int fd, DWORD howlong)
-{
-  HANDLE w4[2];
-  if (cygheap->fdtab.not_open (fd))
-    {
-      set_sig_errno (EBADF);
-      return 0;
-    }
-  if (get_readahead_valid ())
-    {
-      select_printf ("readahead");
-      return 1;
-    }
-  w4[0] = signal_arrived;
-  w4[1] = input_available_event;
-  switch (WaitForMultipleObjects (2, w4, FALSE, howlong))
-    {
-    case WAIT_OBJECT_0:
-      set_sig_errno (EINTR);
-      return 0;
-    case WAIT_OBJECT_0 + 1:
-      return 1;
-    case WAIT_FAILED:
-      select_printf ("wait failed %E");
-      set_sig_errno (EINVAL); /* FIXME: correct errno? */
-      return 0;
-    default:
-      if (!howlong)
-	set_sig_errno (EAGAIN);
-      return 0;
-    }
-}
-
 select_record *
 fhandler_dev_null::select_read (select_record *s)
 {
@@ -815,11 +738,11 @@ fhandler_dev_null::select_read (select_record *s)
     {
       s = new select_record;
       s->startup = no_startup;
+      s->poll = set_bits;
       s->verify = no_verify;
     }
   s->h = get_handle ();
-  s->read_selected = true;
-  s->read_ready = true;
+  s->read_selected = TRUE;
   return s;
 }
 
@@ -830,11 +753,11 @@ fhandler_dev_null::select_write (select_record *s)
     {
       s = new select_record;
       s->startup = no_startup;
+      s->poll = set_bits;
       s->verify = no_verify;
     }
   s->h = get_handle ();
-  s->write_selected = true;
-  s->write_ready = true;
+  s->write_selected = TRUE;
   return s;
 }
 
@@ -845,11 +768,12 @@ fhandler_dev_null::select_except (select_record *s)
     {
       s = new select_record;
       s->startup = no_startup;
+      s->poll = set_bits;
       s->verify = no_verify;
     }
   s->h = get_handle ();
-  s->except_selected = true;
-  s->except_ready = true;
+  s->except_selected = TRUE;
+  s->except_ready = TRUE;
   return s;
 }
 
@@ -863,14 +787,15 @@ struct serialinf
   };
 
 static int
-peek_serial (select_record *s, bool)
+peek_serial (select_record *s, int)
 {
+  DWORD ev;
   COMSTAT st;
 
   fhandler_serial *fh = (fhandler_serial *)s->fh;
 
   if (fh->get_readahead_valid () || fh->overlapped_armed < 0)
-    return s->read_ready = true;
+    return s->read_ready = 1;
 
   select_printf ("fh->overlapped_armed %d", fh->overlapped_armed);
 
@@ -889,19 +814,20 @@ peek_serial (select_record *s, bool)
 
   if (!fh->overlapped_armed)
     {
+      DWORD ev;
       COMSTAT st;
 
       ResetEvent (fh->io_status.hEvent);
 
-      if (!ClearCommError (h, &fh->ev, &st))
+      if (!ClearCommError (h, &ev, &st))
 	{
 	  debug_printf ("ClearCommError");
 	  goto err;
 	}
       else if (st.cbInQue)
-	return s->read_ready = true;
-      else if (WaitCommEvent (h, &fh->ev, &fh->io_status))
-	return s->read_ready = true;
+	return s->read_ready = 1;
+      else if (WaitCommEvent (h, &ev, &fh->io_status))
+	return s->read_ready = 1;
       else if (GetLastError () == ERROR_IO_PENDING)
 	fh->overlapped_armed = 1;
       else
@@ -921,16 +847,16 @@ peek_serial (select_record *s, bool)
   switch (WaitForMultipleObjects (2, w4, FALSE, to))
     {
     case WAIT_OBJECT_0:
-      if (!ClearCommError (h, &fh->ev, &st))
-	{
-	  debug_printf ("ClearCommError");
-	  goto err;
-	}
+      if (!ClearCommError (h, &ev, &st))
+        {
+          debug_printf ("ClearCommError");
+          goto err;
+        }
       else if (!st.cbInQue)
 	Sleep (to);
       else
 	{
-	  return s->read_ready = true;
+	  return s->read_ready = 1;
 	  select_printf ("got something");
 	}
       PurgeComm (h, PURGE_TXABORT | PURGE_RXABORT);
@@ -961,7 +887,7 @@ err:
     }
 
   __seterrno ();
-  s->saw_error = true;
+  s->saw_error = TRUE;
   select_printf ("error %E");
   return -1;
 }
@@ -978,8 +904,8 @@ thread_serial (void *arg)
       while ((s = s->next))
 	if (s->startup == start_thread_serial)
 	  {
-	    if (peek_serial (s, true))
-	      gotone = true;
+	    if (peek_serial (s, 0))
+	      gotone = TRUE;
 	  }
       if (si->stop_thread_serial)
 	{
@@ -1018,13 +944,25 @@ serial_cleanup (select_record *, select_stuff *stuff)
   serialinf *si = (serialinf *)stuff->device_specific[FHDEVN(FH_SERIAL)];
   if (si && si->thread)
     {
-      si->stop_thread_serial = true;
+      si->stop_thread_serial = TRUE;
       WaitForSingleObject (si->thread, INFINITE);
       CloseHandle (si->thread);
       delete si;
       stuff->device_specific[FHDEVN(FH_SERIAL)] = NULL;
     }
 }
+
+static int
+poll_serial (select_record *me, fd_set *readfds, fd_set *writefds,
+	   fd_set *exceptfds)
+
+{
+  return peek_serial (me, 0) ?
+	 set_bits (me, readfds, writefds, exceptfds) :
+	 0;
+}
+
+MAKEready (serial)
 
 select_record *
 fhandler_serial::select_read (select_record *s)
@@ -1033,12 +971,11 @@ fhandler_serial::select_read (select_record *s)
     {
       s = new select_record;
       s->startup = start_thread_serial;
+      s->poll = poll_serial;
       s->verify = verify_ok;
       s->cleanup = serial_cleanup;
     }
-  s->peek = peek_serial;
-  s->read_selected = true;
-  s->read_ready = false;
+  s->read_selected = TRUE;
   return s;
 }
 
@@ -1049,12 +986,12 @@ fhandler_serial::select_write (select_record *s)
     {
       s = new select_record;
       s->startup = no_startup;
+      s->poll = set_bits;
       s->verify = verify_ok;
     }
-  s->peek = peek_serial;
   s->h = get_handle ();
-  s->write_selected = true;
-  s->write_ready = true;
+  s->write_selected = TRUE;
+  s->write_ready = TRUE;
   return s;
 }
 
@@ -1065,53 +1002,18 @@ fhandler_serial::select_except (select_record *s)
     {
       s = new select_record;
       s->startup = no_startup;
+      s->poll = set_bits;
       s->verify = verify_ok;
     }
   s->h = NULL;
-  s->peek = peek_serial;
-  s->except_selected = false;	// Can't do this
-  s->except_ready = false;
+  s->except_selected = FALSE;	// Can't do this
   return s;
 }
 
 int
-fhandler_base::ready_for_read (int fd, DWORD howlong)
+fhandler_base::ready_for_read (int, DWORD, int)
 {
-  int avail = 0;
-  select_record me (this);
-  me.fd = fd;
-  while (!avail)
-    {
-      (void) select_read (&me);
-      avail = me.read_ready ?: me.peek (&me, false);
-
-      if (fd >= 0 && cygheap->fdtab.not_open (fd))
-	{
-	  set_sig_errno (EBADF);
-	  avail = 0;
-	  break;
-	}
-
-      if (howlong != INFINITE)
-	{
-	  if (!avail)
-	    set_sig_errno (EAGAIN);
-	  break;
-	}
-
-      if (WaitForSingleObject (signal_arrived, avail ? 0 : 10) == WAIT_OBJECT_0)
-	{
-	  set_sig_errno (EINTR);
-	  avail = 0;
-	  break;
-	}
-    }
-
-  if (get_guard () && !avail && me.read_ready)
-    ReleaseMutex (get_guard ());
-
-  select_printf ("read_ready %d, avail %d", me.read_ready, avail);
-  return avail;
+  return 1;
 }
 
 select_record *
@@ -1121,11 +1023,12 @@ fhandler_base::select_read (select_record *s)
     {
       s = new select_record;
       s->startup = no_startup;
+      s->poll = set_bits;
       s->verify = verify_ok;
     }
   s->h = get_handle ();
-  s->read_selected = true;
-  s->read_ready = true;
+  s->read_selected = TRUE;
+  s->read_ready = TRUE;
   return s;
 }
 
@@ -1136,11 +1039,12 @@ fhandler_base::select_write (select_record *s)
     {
       s = new select_record;
       s->startup = no_startup;
+      s->poll = set_bits;
       s->verify = verify_ok;
     }
   s->h = get_handle ();
-  s->write_selected = true;
-  s->write_ready = true;
+  s->write_selected = TRUE;
+  s->write_ready = TRUE;
   return s;
 }
 
@@ -1151,11 +1055,11 @@ fhandler_base::select_except (select_record *s)
     {
       s = new select_record;
       s->startup = no_startup;
+      s->poll = set_bits;
       s->verify = verify_ok;
     }
   s->h = NULL;
-  s->except_selected = true;
-  s->except_ready = false;
+  s->write_selected = TRUE;
   return s;
 }
 
@@ -1169,13 +1073,14 @@ struct socketinf
   };
 
 static int
-peek_socket (select_record *me, bool)
+peek_socket (select_record *me, int)
 {
   winsock_fd_set ws_readfds, ws_writefds, ws_exceptfds;
   struct timeval tv = {0, 0};
   WINSOCK_FD_ZERO (&ws_readfds);
   WINSOCK_FD_ZERO (&ws_writefds);
   WINSOCK_FD_ZERO (&ws_exceptfds);
+  int gotone = 0;
 
   HANDLE h;
   set_handle_or_return_if_not_open (h, me);
@@ -1204,18 +1109,28 @@ peek_socket (select_record *me, bool)
   if (r == -1)
     {
       select_printf ("error %d", WSAGetLastError ());
-      set_winsock_errno ();
       return 0;
     }
 
   if (WINSOCK_FD_ISSET (h, &ws_readfds) || (me->read_selected && me->read_ready))
-    me->read_ready = true;
+    gotone = me->read_ready = TRUE;
   if (WINSOCK_FD_ISSET (h, &ws_writefds) || (me->write_selected && me->write_ready))
-    me->write_ready = true;
+    gotone = me->write_ready = TRUE;
   if (WINSOCK_FD_ISSET (h, &ws_exceptfds) || (me->except_selected && me->except_ready))
-    me->except_ready = true;
-  return me->read_ready || me->write_ready || me->except_ready;
+    gotone = me->except_ready = TRUE;
+  return gotone;
 }
+
+static int
+poll_socket (select_record *me, fd_set *readfds, fd_set *writefds,
+	   fd_set *exceptfds)
+{
+  return peek_socket (me, 0) ?
+	 set_bits (me, readfds, writefds, exceptfds) :
+	 0;
+}
+
+MAKEready (socket)
 
 static int start_thread_socket (select_record *, select_stuff *);
 
@@ -1238,17 +1153,17 @@ thread_socket (void *arg)
 	  if (WINSOCK_FD_ISSET (h, &si->readfds))
 	    {
 	      select_printf ("read_ready");
-	      s->read_ready = true;
+	      s->read_ready = TRUE;
 	    }
 	  if (WINSOCK_FD_ISSET (h, &si->writefds))
 	    {
 	      select_printf ("write_ready");
-	      s->write_ready = true;
+	      s->write_ready = TRUE;
 	    }
 	  if (WINSOCK_FD_ISSET (h, &si->exceptfds))
 	    {
 	      select_printf ("except_ready");
-	      s->except_ready = true;
+	      s->except_ready = TRUE;
 	    }
 	}
 
@@ -1355,12 +1270,6 @@ socket_cleanup (select_record *, select_stuff *stuff)
     {
       select_printf ("connection to si->exitsock %p", si->exitsock);
       SOCKET s = socket (AF_INET, SOCK_STREAM, 0);
-
-      /* Set LINGER with 0 timeout for hard close */
-      struct linger tmp = {1, 0}; /* On, 0 delay */
-      (void) setsockopt (s, SOL_SOCKET, SO_LINGER, (char *)&tmp, sizeof(tmp));
-      (void) setsockopt (si->exitsock, SOL_SOCKET, SO_LINGER, (char *)&tmp, sizeof(tmp));
-
       /* Connecting to si->exitsock will cause any executing select to wake
 	 up.  When this happens then the exitsock condition will cause the
 	 thread to terminate. */
@@ -1370,12 +1279,12 @@ socket_cleanup (select_record *, select_stuff *stuff)
 	  select_printf ("connect failed");
 	  /* FIXME: now what? */
 	}
-      shutdown (s, SD_BOTH);
+      shutdown (s, 2);
       closesocket (s);
 
       /* Wait for thread to go away */
       WaitForSingleObject (si->thread, INFINITE);
-      shutdown (si->exitsock, SD_BOTH);
+      shutdown (si->exitsock, 2);
       closesocket (si->exitsock);
       CloseHandle (si->thread);
       stuff->device_specific[FHDEVN(FH_SOCKET)] = NULL;
@@ -1391,12 +1300,11 @@ fhandler_socket::select_read (select_record *s)
     {
       s = new select_record;
       s->startup = start_thread_socket;
+      s->poll = poll_socket;
       s->verify = verify_true;
       s->cleanup = socket_cleanup;
     }
-  s->peek = peek_socket;
-  s->read_ready = saw_shutdown_read ();
-  s->read_selected = true;
+  s->read_selected = TRUE;
   return s;
 }
 
@@ -1407,12 +1315,11 @@ fhandler_socket::select_write (select_record *s)
     {
       s = new select_record;
       s->startup = start_thread_socket;
+      s->poll = poll_socket;
       s->verify = verify_true;
       s->cleanup = socket_cleanup;
     }
-  s->peek = peek_socket;
-  s->write_ready = saw_shutdown_write ();
-  s->write_selected = true;
+  s->write_selected = TRUE;
   return s;
 }
 
@@ -1423,18 +1330,16 @@ fhandler_socket::select_except (select_record *s)
     {
       s = new select_record;
       s->startup = start_thread_socket;
+      s->poll = poll_socket;
       s->verify = verify_true;
       s->cleanup = socket_cleanup;
     }
-  s->peek = peek_socket;
-  /* FIXME: Is this right?  Should these be used as criteria for except? */
-  s->except_ready = saw_shutdown_write () || saw_shutdown_read ();
-  s->except_selected = true;
+  s->except_selected = TRUE;
   return s;
 }
 
 static int
-peek_windows (select_record *me, bool)
+peek_windows (select_record *me, int)
 {
   MSG m;
   HANDLE h;
@@ -1445,7 +1350,7 @@ peek_windows (select_record *me, bool)
 
   if (PeekMessage (&m, (HWND) h, 0, 0, PM_NOREMOVE))
     {
-      me->read_ready = true;
+      me->read_ready = TRUE;
       select_printf ("window %d(%p) ready", me->fd, me->fh->get_handle ());
       return 1;
     }
@@ -1455,11 +1360,16 @@ peek_windows (select_record *me, bool)
 }
 
 static int
-verify_windows (select_record *me, fd_set *rfds, fd_set *wfds,
-		fd_set *efds)
+poll_windows (select_record *me, fd_set *readfds, fd_set *writefds,
+	      fd_set *exceptfds)
 {
-  return peek_windows (me, true);
+
+  return peek_windows (me, 0) ?
+	 set_bits (me, readfds, writefds, exceptfds) :
+	 0;
 }
+
+MAKEready (windows)
 
 select_record *
 fhandler_windows::select_read (select_record *s)
@@ -1468,13 +1378,13 @@ fhandler_windows::select_read (select_record *s)
     {
       s = new select_record;
       s->startup = no_startup;
+      s->poll = poll_windows;
+      s->verify = poll_windows;
     }
-  s->verify = verify_windows;
-  s->peek = peek_windows;
-  s->read_selected = true;
-  s->read_ready = false;
   s->h = get_handle ();
-  s->windows_handle = true;
+  s->read_selected = TRUE;
+  s->h = get_handle ();
+  s->windows_handle = TRUE;
   return s;
 }
 
@@ -1485,13 +1395,13 @@ fhandler_windows::select_write (select_record *s)
     {
       s = new select_record;
       s->startup = no_startup;
+      s->poll = set_bits;
       s->verify = verify_ok;
     }
-  s->peek = peek_windows;
   s->h = get_handle ();
-  s->write_selected = true;
-  s->write_ready = true;
-  s->windows_handle = true;
+  s->write_selected = TRUE;
+  s->write_ready = TRUE;
+  s->windows_handle = TRUE;
   return s;
 }
 
@@ -1502,12 +1412,12 @@ fhandler_windows::select_except (select_record *s)
     {
       s = new select_record;
       s->startup = no_startup;
+      s->poll = set_bits;
       s->verify = verify_ok;
     }
-  s->peek = peek_windows;
   s->h = get_handle ();
-  s->except_selected = true;
-  s->except_ready = true;
-  s->windows_handle = true;
+  s->except_selected = TRUE;
+  s->except_ready = TRUE;
+  s->windows_handle = TRUE;
   return s;
 }

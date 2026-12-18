@@ -1,6 +1,6 @@
 /* fhandler_serial.cc
 
-   Copyright 1996, 1997, 1998, 1999, 2000, 2001 Red Hat, Inc.
+   Copyright 1996, 1997, 1998, 1999, 2000 Cygnus Solutions.
 
 This file is part of Cygwin.
 
@@ -8,25 +8,22 @@ This software is a copyrighted work licensed under the terms of the
 Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
 details. */
 
-#include "winsup.h"
 #include <fcntl.h>
 #include <errno.h>
 #include <unistd.h>
 #include <stdlib.h>
-#include "cygerrno.h"
-#include "security.h"
-#include "fhandler.h"
-#include "sync.h"
-#include "sigproc.h"
-#include "pinfo.h"
-#include <sys/termios.h>
+#include "winsup.h"
 
 /**********************************************************************/
 /* fhandler_serial */
 
-fhandler_serial::fhandler_serial (int unit)
-  : fhandler_base (FH_SERIAL, unit), vmin_ (0), vtime_ (0), pgrp_ (myself->pgid)
+fhandler_serial::fhandler_serial (const char *name, DWORD devtype, int unit) :
+	fhandler_base (devtype, name, unit)
 {
+  set_cb (sizeof *this);
+  vmin_ = 0;
+  vtime_ = 0;
+  pgrp_ = myself->pgid;
   set_need_fork_fixup ();
 }
 
@@ -60,6 +57,7 @@ fhandler_serial::raw_read (void *ptr, size_t ulen)
 
   for (n = 0, tot = 0; ulen; ulen -= n, ptr = (char *)ptr + n)
     {
+      DWORD ev;
       COMSTAT st;
       DWORD inq = 1;
 
@@ -183,13 +181,13 @@ fhandler_serial::raw_write (const void *ptr, size_t len)
       break;
     }
 
-  ForceCloseHandle(write_status.hEvent);
-
+  CloseHandle(write_status.hEvent);
+ 
   return bytes_written;
 
 err:
   __seterrno ();
-  ForceCloseHandle(write_status.hEvent);
+  CloseHandle(write_status.hEvent);
   return -1;
 }
 
@@ -207,7 +205,7 @@ fhandler_serial::init (HANDLE f, DWORD flags, mode_t bin)
 }
 
 int
-fhandler_serial::open (path_conv *, int flags, mode_t mode)
+fhandler_serial::open (const char *name, int flags, mode_t mode)
 {
   int res;
   COMMTIMEOUTS to;
@@ -216,10 +214,10 @@ fhandler_serial::open (path_conv *, int flags, mode_t mode)
   syscall_printf ("fhandler_serial::open (%s, %p, %p)",
 			get_name (), flags, mode);
 
-  if (!(res = this->fhandler_base::open (NULL, flags, mode)))
+  if (name && !(res = this->fhandler_base::open (flags, mode)))
     return 0;
-
-  res = 1;
+  else
+    res = 1;
 
   (void) SetCommMask (get_handle (), EV_RXCHAR);
 
@@ -272,7 +270,6 @@ fhandler_serial::open (path_conv *, int flags, mode_t mode)
     }
 
   SetCommMask (get_handle (), EV_RXCHAR);
-  set_open_status ();
   syscall_printf ("%p = fhandler_serial::open (%s, %p, %p)",
 			res, get_name (), flags, mode);
   return res;
@@ -373,6 +370,7 @@ fhandler_serial::tcflush (int queue)
        (we stop after 1000 chars anyway) */
     for (int max = 1000; max > 0; max--)
       {
+	DWORD ev;
 	COMSTAT st;
 	if (!PurgeComm (get_handle (), PURGE_RXABORT | PURGE_RXCLEAR))
 	  break;
@@ -503,7 +501,7 @@ fhandler_serial::tcsetattr (int action, const struct termios *t)
     state.Parity = NOPARITY;
 
   state.fBinary = TRUE;     /* Binary transfer */
-  state.EofChar = 0;	    /* No end-of-data in binary mode */
+  state.EofChar = 0;        /* No end-of-data in binary mode */
   state.fNull = FALSE;      /* Don't discard nulls in binary mode */
 
   /* -------------- Parity errors ------------------ */
@@ -867,12 +865,14 @@ fhandler_serial::fixup_after_fork (HANDLE parent)
   debug_printf ("io_status.hEvent %p", io_status.hEvent);
 }
 
-void
-fhandler_serial::fixup_after_exec (HANDLE)
+int
+fhandler_serial::de_linearize (const char *buf, const char *unix_name,
+			       const char *win32_name)
 {
+  int res = fhandler_base::de_linearize (buf, unix_name, win32_name);
   overlapped_setup ();
   debug_printf ("io_status.hEvent %p", io_status.hEvent);
-  return;
+  return res;
 }
 
 int

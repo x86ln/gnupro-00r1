@@ -1,6 +1,6 @@
 /* sys/poll.h
 
-   Copyright 2000, 2001 Red Hat, Inc.
+   Copyright 2000 Cygnus Solutions.
 
    This file is part of Cygwin.
 
@@ -18,7 +18,7 @@ __BEGIN_DECLS
 #define POLLIN  1       /* Set if data to read. */
 #define POLLPRI 2       /* Set if urgent data to read. */
 #define POLLOUT 4       /* Set if writing data wouldn't block. */
-#define POLLERR   8     /* An error occured. */
+#define POLLERR   8     /* An error occured, not used by Cygwin. */
 #define POLLHUP  16     /* Shutdown or close happened. */
 #define POLLNVAL 32     /* Invalid file descriptor. */
 

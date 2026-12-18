@@ -1,6 +1,6 @@
 /* common.cc: common crt0 function for cygwin crt0's.
 
-   Copyright 2000, 2001 Red Hat, Inc.
+   Copyright 2000 Cygnus Solutions.
 
 This file is part of Cygwin.
 
@@ -9,8 +9,6 @@ Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
 details. */
 
 #include "winsup.h"
-#include "perprocess.h"
-#include "cygwin/version.h"
 #include "crt0.h"
 #include <reent.h>
 #include <stdlib.h>
@@ -65,7 +63,7 @@ _cygwin_crt0_common (MainFunc f, per_process *u)
     _impure_ptr = u->impure_ptr;	/* Use field initialized in newer DLLs. */
   else
     u->impure_ptr_ptr = &_impure_ptr;	/* Older DLLs need this. */
-
+      
   u->forkee = 0;			/* This should only be set in dcrt0.cc
 					   when the process is actually forked */
   u->main = f;

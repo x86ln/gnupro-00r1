@@ -1,6 +1,6 @@
 /* dcrt0.cc -- essentially the main() for the Cygwin dll
 
-   Copyright 1996, 1997, 1998, 1999, 2000, 2001, 2002 Red Hat, Inc.
+   Copyright 1996, 1997, 1998, 1999, 2000 Cygnus Solutions.
 
 This file is part of Cygwin.
 
@@ -8,37 +8,18 @@ This software is a copyrighted work licensed under the terms of the
 Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
 details. */
 
-#include "winsup.h"
 #include <unistd.h>
 #include <stdlib.h>
+#include "winsup.h"
 #include "glob.h"
 #include "exceptions.h"
-#include <ctype.h>
-#include <limits.h>
-#include <wingdi.h>
-#include <winuser.h>
-#include <errno.h>
-#include "sync.h"
-#include "sigproc.h"
-#include "pinfo.h"
-#include "heap.h"
-#include "cygerrno.h"
-#define NEED_VFORK
-#include "perprocess.h"
-#include "security.h"
-#include "fhandler.h"
-#include "path.h"
-#include "dtable.h"
-#include "cygheap.h"
-#include "child_info_magic.h"
-#include "perthread.h"
-#include "shared_info.h"
-#include "cygwin_version.h"
 #include "dll_init.h"
+#include "autoload.h"
+#include <ctype.h>
 
 #define MAX_AT_FILE_LEVEL 10
 
-#define PREMAIN_LEN (sizeof (user_data->premain) / sizeof (user_data->premain[0]))
+#define PREMAIN_LEN (sizeof(user_data->premain) / sizeof (user_data->premain[0]))
 
 HANDLE NO_COPY hMainProc = NULL;
 HANDLE NO_COPY hMainThread = NULL;
@@ -54,12 +35,12 @@ per_thread NO_COPY *threadstuff[] = {&waitq_storage,
 				     &signal_dispatch_storage,
 				     NULL};
 
-BOOL display_title;
-BOOL strip_title_path;
+BOOL display_title = FALSE;
+BOOL strip_title_path = FALSE;
 BOOL allow_glob = TRUE;
-codepage_type current_codepage = ansi_cp;
 
-int cygwin_finished_initializing;
+HANDLE NO_COPY parent_alive = NULL;
+int cygwin_finished_initializing = 0;
 
 /* Used in SIGTOMASK for generating a bit for insertion into a sigset_t.
    This is subtracted from the signal number prior to shifting the bit.
@@ -67,13 +48,10 @@ int cygwin_finished_initializing;
    bit for masking.  So, we'll temporarily detect this and set it to zero
    for programs that are linked using older cygwins.  This is just a stopgap
    measure to allow an orderly transfer to the new, correct sigmask method. */
-unsigned NO_COPY int signal_shift_subtract = 1;
+unsigned int signal_shift_subtract = 1;
 
 ResourceLocks _reslock NO_COPY;
-MTinterface _mtinterf;
-
-bool NO_COPY _cygwin_testing;
-unsigned NO_COPY _cygwin_testing_magic;
+MTinterface _mtinterf NO_COPY;
 
 extern "C"
 {
@@ -87,8 +65,8 @@ extern "C"
   char **__cygwin_environ;
   char ***main_environ;
   /* __progname used in getopt error message */
-  char *__progname;
-  struct _reent reent_data = _REENT_INIT(reent_data);
+  char *__progname = NULL;
+  struct _reent reent_data;
   struct per_process __cygwin_user_data =
   {/* initial_sp */ 0, /* magic_biscuit */ 0,
    /* dll_major */ CYGWIN_VERSION_DLL_MAJOR,
@@ -102,23 +80,18 @@ extern "C"
    /* calloc */ export_calloc,
    /* premain */ {NULL, NULL, NULL, NULL},
    /* run_ctors_p */ 0,
-   /* unused */ {0, 0, 0, 0, 0, 0, 0},
-   /* forkee */ 0,
-   /* hmodule */ NULL,
+    /* unused */ { 0, 0, 0},
+   /* heapbase */ NULL, /* heapptr */ NULL, /* heaptop */ NULL,
+   /* unused1 */ 0, /* forkee */ 0, /* hmodule */ NULL,
    /* api_major */ CYGWIN_VERSION_API_MAJOR,
    /* api_minor */ CYGWIN_VERSION_API_MINOR,
    /* unused2 */ {0, 0, 0, 0, 0},
    /* resourcelocks */ &_reslock, /* threadinterface */ &_mtinterf,
    /* impure_ptr */ &reent_data,
   };
-  bool ignore_case_with_glob;
-  int __declspec (dllexport) _check_for_executable = TRUE;
-#ifdef DEBUGGING
-  int pinger;
-#endif
 };
 
-char *old_title;
+char *old_title = NULL;
 char title_buf[TITLESIZE + 1];
 
 static void
@@ -138,7 +111,7 @@ do_global_ctors (void (**in_pfunc)(), int force)
   if (!force)
     {
       if (user_data->forkee || user_data->run_ctors_p)
-	return;		// inherit constructed stuff from parent pid
+	return;         // inherit constructed stuff from parent pid
       user_data->run_ctors_p = 1;
     }
 
@@ -154,6 +127,85 @@ do_global_ctors (void (**in_pfunc)(), int force)
 
   if (user_data->magic_biscuit == SIZEOF_PER_PROCESS)
     atexit (do_global_dtors);
+}
+
+/* remember the type of Win32 OS being run for future use. */
+os_type NO_COPY os_being_run;
+char NO_COPY osname[40];
+
+/* set_os_type: Set global variable os_being_run with type of Win32
+   operating system being run.  This information is used internally
+   to manage the inconsistency in Win32 API calls between Win32 OSes. */
+/* Cygwin internal */
+static void
+set_os_type ()
+{
+  OSVERSIONINFO os_version_info;
+  const char *os;
+
+  memset (&os_version_info, 0, sizeof os_version_info);
+  os_version_info.dwOSVersionInfoSize = sizeof (OSVERSIONINFO);
+  GetVersionEx (&os_version_info);
+
+  switch (os_version_info.dwPlatformId)
+    {
+      case VER_PLATFORM_WIN32_NT:
+	os_being_run = winNT;
+	os = "NT";
+	break;
+      case VER_PLATFORM_WIN32_WINDOWS:
+	if (os_version_info.dwMinorVersion == 0)
+	  {
+	    os_being_run = win95;
+	    os = "95";
+	  }
+	else /* os_version_info.dwMinorVersion == 10 */
+	  {
+	    os_being_run = win98;
+	    os = "98";
+	  }
+	break;
+      default:
+	os_being_run = unknown;
+	os = "??";
+	break;
+    }
+  __small_sprintf (osname, "%s-%d.%d", os, os_version_info.dwMajorVersion,
+		   os_version_info.dwMinorVersion);
+}
+
+host_dependent_constants NO_COPY host_dependent;
+
+/* Constructor for host_dependent_constants.  */
+
+void
+host_dependent_constants::init ()
+{
+  extern DWORD chunksize;
+  /* fhandler_disk_file::lock needs a platform specific upper word
+     value for locking entire files.
+
+     fhandler_base::open requires host dependent file sharing
+     attributes.  */
+
+  switch (os_being_run)
+    {
+    case winNT:
+      win32_upper = 0xffffffff;
+      shared = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+      break;
+
+    case win98:
+    case win95:
+    case win32s:
+      win32_upper = 0x00000000;
+      shared = FILE_SHARE_READ | FILE_SHARE_WRITE;
+      chunksize = 32 * 1024 * 1024;
+      break;
+
+    default:
+      api_fatal ("unrecognized system type");
+    }
 }
 
 /*
@@ -231,39 +283,58 @@ quoted (char *cmd, int winshell)
   char *p;
   char quote = *cmd;
 
-  if (!winshell)
+  /* If this is being run from a Windows shell then we have
+     to preserve quotes for globify to play with later. */
+  if (winshell)
     {
-      char *p;
-      strcpy (cmd, cmd + 1);
-      if ((p = strchr (cmd, quote)) != NULL)
-	strcpy (p, p + 1);
-      else
-	p = strchr (cmd, '\0');
-      return p;
+      while (*++cmd)
+	if ((p = strchr (cmd, quote)) == NULL)
+	  {
+	    cmd = strchr (cmd, '\0');	// no closing quote
+	    break;
+	  }
+	else if (p[1] == quote && p[-1] != '\\')
+	  {
+	    *p = '\\';
+	    cmd = ++p;			// a quoted quote
+	  }
+	else
+	  {
+	    cmd = p + 1;		// point to after end
+	    break;
+	  }
+      return cmd;
     }
 
-  const char *s = quote == '\'' ? "'" : "\\\"";
-  /* This must have been run from a Windows shell, so preserve
-     quotes for globify to play with later. */
-  while (*cmd && *++cmd)
-    if ((p = strpbrk (cmd, s)) == NULL)
-      {
-	cmd = strchr (cmd, '\0');	// no closing quote
-	break;
-      }
-    else if (*p == '\\')
-      cmd = ++p;
-    else if (quote == '"' && p[1] == '"')
-      {
-	*p = '\\';
-	cmd = ++p;			// a quoted quote
-      }
-    else
-      {
-	cmd = p + 1;		// point to after end
-	break;
-      }
-  return cmd;
+  /* When running as a child of a cygwin process, the quoted
+     characters should have been placed here by spawn_guts, so
+     we'll just pinch them out of the command string unless
+     they're quoted with a preceding \ */
+  p = cmd + 1;
+  while (*p)
+    {
+      if (*p == '\\' && p[1] == '\\')
+	{
+	  strcpy (p, p + 1);
+	  p++;
+	}
+      else if (*p != quote)
+	p++;
+      else if (p[-1] == '\\')
+	strcpy (p - 1, p);
+      else if (p[1] == quote)
+	{
+	  strcpy (p, p + 1);
+	  p++;
+	}
+      else
+	{
+	  strcpy (p, p + 1);
+	  break;
+	}
+    }
+  strcpy (cmd, cmd + 1);
+  return p - 1;
 }
 
 /* Perform a glob on word if it contains wildcard characters.
@@ -278,7 +349,7 @@ globify (char *word, char **&argv, int &argc, int &argvlen)
   int n = 0;
   char *p, *s;
   int dos_spec = isdrive (word);
-  if (!dos_spec && isquote (*word) && word[1] && word[2])
+  if (!dos_spec && isquote(*word) && word[1] && word[2])
     dos_spec = isdrive (word + 1);
 
   /* We'll need more space if there are quoting characters in
@@ -413,8 +484,7 @@ build_argv (char *cmd, char **&argv, int &argc, int winshell)
     }
 
   argv[argc] = NULL;
-
-  debug_printf ("argc %d", argc);
+  debug_printf ("argv[%d] = '%s'\n", argc, argv[argc]);
 }
 
 /* sanity and sync check */
@@ -452,37 +522,22 @@ check_sanity_and_sync (per_process *p)
 }
 
 static NO_COPY STARTUPINFO si;
-# define fork_info ((struct child_info_fork *)(si.lpReserved2))
-# define spawn_info ((struct child_info_spawn *)(si.lpReserved2))
+# define ciresrv ((struct child_info_fork *)(si.lpReserved2))
 child_info_fork NO_COPY *child_proc_info = NULL;
 static MEMORY_BASIC_INFORMATION sm;
 
-#define CYGWIN_GUARD ((wincap.has_page_guard ()) ? PAGE_GUARD : PAGE_NOACCESS)
+#define EBP	6
+#define ESP	7
 
-// __inline__ void
-extern void
+extern __inline__ void
 alloc_stack_hard_way (child_info_fork *ci, volatile char *b)
 {
   void *new_stack_pointer;
   MEMORY_BASIC_INFORMATION m;
-  void *newbase;
-  int newlen;
-  LPBYTE curbot = (LPBYTE) sm.BaseAddress + sm.RegionSize;
-  bool noguard;
 
-  if (ci->stacktop > (LPBYTE) sm.AllocationBase && ci->stacktop < curbot)
-    {
-      newbase = curbot;
-      newlen = (LPBYTE) ci->stackbottom - (LPBYTE) curbot;
-      noguard = 1;
-    }
-  else
-    {
-      newbase = ci->stacktop;
-      newlen = (DWORD) ci->stackbottom - (DWORD) ci->stacktop;
-      noguard = 0;
-    }
-  if (!VirtualAlloc (newbase, newlen, MEM_RESERVE, PAGE_NOACCESS))
+  if (!VirtualAlloc (ci->stacktop,
+		     (DWORD) ci->stackbottom - (DWORD) ci->stacktop,
+		     MEM_RESERVE, PAGE_NOACCESS))
     api_fatal ("fork: can't reserve memory for stack %p - %p, %E",
 		ci->stacktop, ci->stackbottom);
 
@@ -494,14 +549,11 @@ alloc_stack_hard_way (child_info_fork *ci, volatile char *b)
 	       new_stack_pointer, ci->stacksize);
   if (!VirtualQuery ((LPCVOID) new_stack_pointer, &m, sizeof m))
     api_fatal ("fork: couldn't get new stack info, %E");
-  if (!noguard)
-    {
-      m.BaseAddress = (LPVOID)((DWORD)m.BaseAddress - 1);
-      if (!VirtualAlloc ((LPVOID) m.BaseAddress, 1, MEM_COMMIT,
-			 PAGE_EXECUTE_READWRITE|CYGWIN_GUARD))
-	api_fatal ("fork: couldn't allocate new stack guard page %p, %E",
-		   m.BaseAddress);
-    }
+  m.BaseAddress = (LPVOID)((DWORD)m.BaseAddress - 1);
+  if (!VirtualAlloc ((LPVOID) m.BaseAddress, 1, MEM_COMMIT,
+		     PAGE_EXECUTE_READWRITE|PAGE_GUARD))
+    api_fatal ("fork: couldn't allocate new stack guard page %p, %E",
+	       m.BaseAddress);
   if (!VirtualQuery ((LPCVOID) m.BaseAddress, &m, sizeof m))
     api_fatal ("fork: couldn't get new stack info, %E");
   ci->stacktop = m.BaseAddress;
@@ -510,28 +562,35 @@ alloc_stack_hard_way (child_info_fork *ci, volatile char *b)
 
 /* extend the stack prior to fork longjmp */
 
-static void
+extern __inline__ void
 alloc_stack (child_info_fork *ci)
 {
   /* FIXME: adding 16384 seems to avoid a stack copy problem during
      fork on Win95, but I don't know exactly why yet. DJ */
   volatile char b[ci->stacksize + 16384];
 
-  if (!VirtualQuery ((LPCVOID) &b, &sm, sizeof sm))
-    api_fatal ("fork: couldn't get stack info, %E");
-
-  if (sm.AllocationBase != ci->stacktop)
-    alloc_stack_hard_way (ci, b + sizeof (b) - 1);
+  if (ci->type == PROC_FORK)
+    ci->stacksize = 0;		// flag to fork not to do any funny business
   else
-    ci->stacksize = 0;
+    {
+      if (!VirtualQuery ((LPCVOID) &b, &sm, sizeof sm))
+	api_fatal ("fork: couldn't get stack info, %E");
+
+      if (sm.AllocationBase != ci->stacktop)
+	alloc_stack_hard_way (ci, b + sizeof(b) - 1);
+      else
+	ci->stacksize = 0;
+    }
 
   return;
 }
 
+/* These must be static due to the way we have to deal with forked
+   processes. */
+static NO_COPY LPBYTE info = NULL;
 static NO_COPY int mypid = 0;
-int _declspec(dllexport) __argc;
-char _declspec(dllexport) **__argv;
-vfork_save NO_COPY *main_vfork = NULL;
+static int argc = 0;
+static char **argv = NULL;
 
 void
 sigthread::init (const char *s)
@@ -551,14 +610,24 @@ dll_crt0_1 ()
      be on the stack.  */
   /* FIXME: Verify forked children get their exception handler set up ok. */
   exception_list cygwin_except_entry;
-
-  /* Initialize SIGSEGV handling, etc. */
-  init_exceptions (&cygwin_except_entry);
-
   do_global_ctors (&__CTOR_LIST__, 1);
 
-  /* Set the os_being_run global. */
-  wincap.init ();
+#ifdef DEBUGGING
+  if (child_proc_info)
+    switch (child_proc_info->type)
+      {
+	case PROC_FORK:
+	case PROC_FORK1:
+	  ProtectHandle (child_proc_info->forker_finished);
+	case PROC_EXEC:
+	  ProtectHandle (child_proc_info->subproc_ready);
+      }
+  ProtectHandle (hMainProc);
+  ProtectHandle (hMainThread);
+#endif
+
+  regthread ("main", GetCurrentThreadId ());
+
   check_sanity_and_sync (user_data);
 
   /* Nasty static stuff needed by newlib -- point to a local copy of
@@ -569,82 +638,47 @@ dll_crt0_1 ()
 
   _impure_ptr = &reent_data;
 
-  user_data->resourcelocks->Init ();
-  user_data->threadinterface->Init (user_data->forkee);
+#ifdef _MT_SAFE
+  user_data->resourcelocks->Init();
+  user_data->threadinterface->Init0();
+#endif
 
-  threadname_init ();
-  debug_init ();
-  (void) getpagesize ();	/* initialize page size constant */
+  /* Set the os_being_run global. */
+  set_os_type ();
 
-  regthread ("main", GetCurrentThreadId ());
+  /* Initialize the host dependent constants object. */
+  host_dependent.init ();
+
+  /* Initialize the cygwin subsystem if this is the first process,
+     or attach to the shared data structure if it's already running. */
+  shared_init ();
+
   mainthread.init ("mainthread"); // For use in determining if signals
 				  //  should be blocked.
 
-  int envc = 0;
-  char **envp = NULL;
-
-  if (child_proc_info)
-    {
-      switch (child_proc_info->type)
-	{
-	  case _PROC_FORK:
-	    cygheap_fixup_in_child (child_proc_info, 0);
-	    alloc_stack (fork_info);
-	    set_myself (mypid);
-	    ProtectHandle (child_proc_info->forker_finished);
-	    break;
-	  case _PROC_SPAWN:
-	    if (spawn_info->hexec_proc)
-	      CloseHandle (spawn_info->hexec_proc);
-	    goto around;
-	  case _PROC_EXEC:
-	    hexec_proc = spawn_info->hexec_proc;
-	  around:
-	    HANDLE h;
-	    cygheap_fixup_in_child (spawn_info, 1);
-	    if (!spawn_info->moreinfo->myself_pinfo ||
-		!DuplicateHandle (hMainProc, spawn_info->moreinfo->myself_pinfo,
-				  hMainProc, &h, 0, 0,
-				  DUPLICATE_SAME_ACCESS | DUPLICATE_CLOSE_SOURCE))
-	      h = NULL;
-	    set_myself (mypid, h);
-	    myself->uid = spawn_info->moreinfo->uid;
-	    __argc = spawn_info->moreinfo->argc;
-	    __argv = spawn_info->moreinfo->argv;
-	    envp = spawn_info->moreinfo->envp;
-	    envc = spawn_info->moreinfo->envc;
-	    cygheap->fdtab.fixup_after_exec (spawn_info->parent);
-	    signal_fixup_after_exec (child_proc_info->type == PROC_SPAWN);
-	    CloseHandle (spawn_info->parent);
-	    if (spawn_info->moreinfo->old_title)
-	      {
-		old_title = strcpy (title_buf, spawn_info->moreinfo->old_title);
-		cfree (spawn_info->moreinfo->old_title);
-	      }
-	    if (child_proc_info->subproc_ready)
-	      ProtectHandle (child_proc_info->subproc_ready);
-	    if (myself->uid == USHRT_MAX)
-	      cygheap->user.set_sid (NULL);
-	    break;
-	}
-    }
-  ProtectHandle (hMainProc);
-  ProtectHandle (hMainThread);
-
-  /* Initialize the cygwin subsystem if this is the first process,
-     or attach to shared data structures if it's already running. */
-  memory_init ();
-  cygheap->fdtab.vfork_child_fixup ();
+  if (mypid)
+    set_myself (cygwin_shared->p[mypid]);
 
   (void) SetErrorMode (SEM_FAILCRITICALERRORS);
+
+  /* Initialize the heap. */
+  heap_init ();
 
   /* Initialize events. */
   events_init ();
 
-  cygheap->cwd.init ();
-  main_vfork = vfork_storage.create ();
+  threadname_init ();
+  debug_init ();
 
-  cygbench ("pre-forkee");
+  /* Allow backup semantics. It's better done only once on process start
+     instead of each time a file is opened. */
+  set_process_privileges ();
+
+  /* Initialize SIGSEGV handling, etc...  Because the exception handler
+     references data in the shared area, this must be done after
+     shared_init. */
+  init_exceptions (&cygwin_except_entry);
+
   if (user_data->forkee)
     {
       /* If we've played with the stack, stacksize != 0.  That means that
@@ -654,29 +688,48 @@ dll_crt0_1 ()
 
 	 NOTE: Don't do anything that involves the stack until you've completed
 	 this step. */
-      if (fork_info->stacksize)
+      if (ciresrv->stacksize)
 	{
-	  asm ("movl %0,%%fs:4" : : "r" (fork_info->stackbottom));
-	  asm ("movl %0,%%fs:8" : : "r" (fork_info->stacktop));
+	  asm ("movl %0,%%fs:4" : : "r" (ciresrv->stackbottom));
+	  asm ("movl %0,%%fs:8" : : "r" (ciresrv->stacktop));
 	}
 
-      longjmp (fork_info->jmp, fork_info->cygpid);
+      longjmp (ciresrv->jmp, ciresrv->cygpid);
     }
 
-#ifdef DEBUGGING
-  {
-  extern void fork_init ();
-  fork_init ();
-  }
-#endif
-
-  /* Initialize our process table entry. */
-  pinfo_init (envp, envc);
+  /* Initialize our process table entry. Don't use the parent info for
+     dynamically loaded case. */
+  pinfo_init ((dynamically_loaded) ? NULL : info);
 
   if (!old_title && GetConsoleTitle (title_buf, TITLESIZE))
       old_title = title_buf;
 
-  /* Allocate cygheap->fdtab */
+  /* Nasty static stuff needed by newlib - initialize it.
+     Note that impure_ptr has already been set up to point to this above
+     NB. This *MUST* be done here, just after the forkee code as some
+     of the calls below (eg. uinfo_init) do stdio calls - this area must
+     be set to zero before then. */
+
+  user_data->threadinterface->ClearReent();
+  user_data->threadinterface->Init1();
+
+  char *line = GetCommandLineA ();
+
+  line = strcpy ((char *) alloca (strlen (line) + 1), line);
+
+  /* Set new console title if appropriate. */
+
+  if (display_title && !dynamically_loaded)
+    {
+      char *cp = line;
+      if (strip_title_path)
+	for (char *ptr = cp; *ptr && *ptr != ' '; ptr++)
+	  if (isdirsep (*ptr))
+	    cp = ptr + 1;
+      set_console_title (cp);
+    }
+
+  /* Allocate dtable */
   dtable_init ();
 
 /* Initialize uid, gid. */
@@ -688,53 +741,29 @@ dll_crt0_1 ()
   /* Connect to tty. */
   tty_init ();
 
-  if (!__argc)
-    {
-      char *line = GetCommandLineA ();
-      line = strcpy ((char *) alloca (strlen (line) + 1), line);
-
-      if (current_codepage == oem_cp)
-	CharToOemA (line, line);
-
-      /* Scan the command line and build argv.  Expand wildcards if not
-	 called from another cygwin process. */
-      build_argv (line, __argv, __argc,
-		  NOTSTATE (myself, PID_CYGPARENT) && allow_glob);
-
-      /* Convert argv[0] to posix rules if it's currently blatantly
-	 win32 style. */
-      if ((strchr (__argv[0], ':')) || (strchr (__argv[0], '\\')))
-	{
-	  char *new_argv0 = (char *) alloca (MAX_PATH);
-	  cygwin_conv_to_posix_path (__argv[0], new_argv0);
-	  char *p = strchr (new_argv0, '\0') - 4;
-	  if (p > new_argv0 && strcasematch (p, ".exe"))
-	    *p = '\0';
-	  __argv[0] = new_argv0;
-	}
-    }
+  /* Set up standard fds in file descriptor table. */
+  hinfo_init ();
 
   if (user_data->premain[0])
     for (unsigned int i = 0; i < PREMAIN_LEN / 2; i++)
-      user_data->premain[i] (__argc, __argv, user_data);
+      user_data->premain[i] (argc, argv);
 
-  /* Set up standard fds in file descriptor table. */
-  cygheap->fdtab.stdio_init ();
+  /* Scan the command line and build argv.  Expand wildcards if not
+     called from another cygwin process. */
+  build_argv (line, argv, argc,
+	      NOTSTATE (myself, PID_CYGPARENT) && allow_glob);
+
+  /* Convert argv[0] to posix rules if it's currently blatantly
+     win32 style. */
+  if ((strchr (argv[0], ':')) || (strchr (argv[0], '\\')))
+    {
+      char *new_argv0 = (char *) alloca (MAX_PATH);
+      cygwin_conv_to_posix_path (argv[0], new_argv0);
+      argv[0] = new_argv0;
+    }
 
   /* Set up __progname for getopt error call. */
-  __progname = __argv[0];
-
-  /* Set new console title if appropriate. */
-
-  if (display_title && !dynamically_loaded)
-    {
-      char *cp = __progname;
-      if (strip_title_path)
-	for (char *ptr = cp; *ptr && *ptr != ' '; ptr++)
-	  if (isdirsep (*ptr))
-	    cp = ptr + 1;
-      set_console_title (cp);
-    }
+  __progname = argv[0];
 
   cygwin_finished_initializing = 1;
   /* Call init of loaded dlls. */
@@ -743,7 +772,7 @@ dll_crt0_1 ()
   /* Execute any specified "premain" functions */
   if (user_data->premain[PREMAIN_LEN / 2])
     for (unsigned int i = PREMAIN_LEN / 2; i < PREMAIN_LEN; i++)
-      user_data->premain[i] (__argc, __argv, user_data);
+      user_data->premain[i] (argc, argv);
 
   debug_printf ("user_data->main %p", user_data->main);
 
@@ -753,9 +782,6 @@ dll_crt0_1 ()
       return;
     }
 
-  /* Disable case-insensitive globbing */
-  ignore_case_with_glob = FALSE;
-
   /* Flush signals and ensure that signal thread is up and running. Can't
      do this for noncygwin case since the signal thread is blocked due to
      LoadLibrary serialization. */
@@ -763,34 +789,8 @@ dll_crt0_1 ()
 
   set_errno (0);
 
-  MALLOC_CHECK;
-  cygbench (__progname);
   if (user_data->main)
-    exit (user_data->main (__argc, __argv, *user_data->envptr));
-}
-
-void
-initial_env ()
-{
-  char buf[MAX_PATH + 1];
-#ifdef DEBUGGING
-  if (GetEnvironmentVariable ("CYGWIN_SLEEP", buf, sizeof (buf) - 1))
-    {
-      console_printf ("Sleeping %d, pid %u\n", atoi (buf), GetCurrentProcessId ());
-      Sleep (atoi (buf));
-    }
-#endif
-
-  if (GetEnvironmentVariable ("CYGWIN_TESTING", buf, sizeof (buf) - 1))
-    {
-      _cygwin_testing = 1;
-      DWORD len;
-      if ((len = GetModuleFileName (cygwin_hmodule, buf, MAX_PATH))
-	  && len > sizeof ("new-cygwin1.dll")
-	  && strcasematch (buf + len - sizeof ("new-cygwin1.dll"),
-			   "\\new-cygwin1.dll"))
-	_cygwin_testing_magic = 0x10;
-    }
+    exit (user_data->main (argc, argv, *user_data->envptr));
 }
 
 /* Wrap the real one, otherwise gdb gets confused about
@@ -802,63 +802,88 @@ initial_env ()
 extern "C" void __stdcall
 _dll_crt0 ()
 {
-  DECLARE_TLS_STORAGE;
-  initial_env ();
-  char zeros[sizeof (fork_info->zero)] = {0};
+  char zeros[sizeof (ciresrv->zero)] = {0};
+
 #ifdef DEBUGGING
-  strace.microseconds ();
+  char buf[80];
+  if (GetEnvironmentVariable ("CYGWIN_SLEEP", buf, sizeof (buf)))
+    {
+      small_printf ("Sleeping %d, pid %u\n", atoi (buf), GetCurrentProcessId ());
+      Sleep (atoi(buf));
+    }
 #endif
 
   main_environ = user_data->envptr;
-  *main_environ = NULL;
+  user_data->heapbase = user_data->heapptr = user_data->heaptop = NULL;
 
-  early_stuff_init ();
+#ifdef DEBUGGING
+  if (GetEnvironmentVariable ("CYGWIN_SLEEP", buf, sizeof (buf)))
+    {
+      char name[MAX_PATH];
+      name[0] = '\0';
+      GetModuleFileName (NULL, name, MAX_PATH);
+      small_printf ("%s: sleeping %d, pid %u\n", name, atoi (buf), GetCurrentProcessId ());
+      Sleep (atoi(buf));
+    }
+#endif
+
+  set_console_handler ();
   if (!DuplicateHandle (GetCurrentProcess (), GetCurrentProcess (),
 		       GetCurrentProcess (), &hMainProc, 0, FALSE,
 			DUPLICATE_SAME_ACCESS))
     hMainProc = GetCurrentProcess ();
 
   DuplicateHandle (hMainProc, GetCurrentThread (), hMainProc,
-		   &hMainThread, 0, false, DUPLICATE_SAME_ACCESS);
+		   &hMainThread, 0, FALSE, DUPLICATE_SAME_ACCESS);
 
   GetStartupInfo (&si);
   if (si.cbReserved2 >= EXEC_MAGIC_SIZE &&
-      memcmp (fork_info->zero, zeros, sizeof (zeros)) == 0)
+      memcmp (ciresrv->zero, zeros, sizeof (zeros)) == 0)
     {
-      if ((fork_info->intro & OPROC_MAGIC_MASK) == OPROC_MAGIC_GENERIC)
-	multiple_cygwin_problem ("proc", fork_info->intro, 0);
-      else if (fork_info->intro == PROC_MAGIC_GENERIC
-	       && fork_info->magic != CHILD_INFO_MAGIC)
-	multiple_cygwin_problem ("proc", fork_info->magic, CHILD_INFO_MAGIC);
-      unsigned should_be_cb = 0;
-      switch (fork_info->type)
+      switch (ciresrv->type)
 	{
-	  case _PROC_FORK:
-	    user_data->forkee = fork_info->cygpid;
-	    should_be_cb = sizeof (child_info_fork);
-	    /* fall through */;
-	  case _PROC_SPAWN:
-	    if (fork_info->pppid_handle)
-	      CloseHandle (fork_info->pppid_handle);
-	    /* fall through */;
-	  case _PROC_EXEC:
-	    if (!should_be_cb)
-	      should_be_cb = sizeof (child_info);
-	    if (should_be_cb != fork_info->cb)
-	      multiple_cygwin_problem ("proc size", fork_info->cb, should_be_cb);
-	    else if (sizeof (fhandler_union) != fork_info->fhandler_union_cb)
-	      multiple_cygwin_problem ("fhandler size", fork_info->fhandler_union_cb, sizeof (fhandler_union));
-	    else
-	      {
-		child_proc_info = fork_info;
-		cygwin_mount_h = child_proc_info->mount_h;
-		mypid = child_proc_info->cygpid;
-		break;
-	      }
+	  case PROC_EXEC:
+	  case PROC_SPAWN:
+	  case PROC_FORK:
+	  case PROC_FORK1:
+	    {
+	      HANDLE me = hMainProc;
+	      child_proc_info = ciresrv;
+	      mypid = child_proc_info->cygpid;
+	      cygwin_shared_h = child_proc_info->shared_h;
+	      console_shared_h = child_proc_info->console_h;
+
+	      /* We don't want subprocesses to inherit this */
+	      if (!dynamically_loaded)
+		{
+		  if (!DuplicateHandle (me, child_proc_info->parent_alive,
+					me, &parent_alive, 0, 0,
+					DUPLICATE_SAME_ACCESS
+					| DUPLICATE_CLOSE_SOURCE))
+		    system_printf ("parent_alive DuplicateHandle failed, %E");
+		}
+	      else if (parent_alive)
+		parent_alive = NULL;
+
+	      switch (child_proc_info->type)
+		{
+		  case PROC_EXEC:
+		  case PROC_SPAWN:
+		    info = si.lpReserved2 + ciresrv->cb;
+		    break;
+		  case PROC_FORK:
+		  case PROC_FORK1:
+		    user_data->forkee = child_proc_info->cygpid;
+		    user_data->heaptop = child_proc_info->heaptop;
+		    user_data->heapbase = child_proc_info->heapbase;
+		    user_data->heapptr = child_proc_info->heapptr;
+		    alloc_stack (ciresrv);		// may never return
+		}
+	      break;
+	    }
 	  default:
-	    system_printf ("unknown exec type %d", fork_info->type);
-	    fork_info = NULL;
-	    break;
+	    if ((ciresrv->type & PROC_MAGIC_MASK) == PROC_MAGIC_GENERIC)
+	      api_fatal ("conflicting versions of cygwin1.dll detected.  Use only the most recent version.\n");
 	}
     }
   dll_crt0_1 ();
@@ -867,7 +892,6 @@ _dll_crt0 ()
 void
 dll_crt0 (per_process *uptr)
 {
-  DECLARE_TLS_STORAGE;
   /* Set the local copy of the pointer into the user space. */
   if (uptr && uptr != user_data)
     {
@@ -883,6 +907,7 @@ cygwin_dll_init ()
 {
   static char **envp;
   static int _fmode;
+  user_data->heapbase = user_data->heapptr = user_data->heaptop = NULL;
 
   if (!DuplicateHandle (GetCurrentProcess (), GetCurrentProcess (),
 		       GetCurrentProcess (), &hMainProc, 0, FALSE,
@@ -915,6 +940,7 @@ enum
 extern "C" void __stdcall
 do_exit (int status)
 {
+  BOOL cleanup_pinfo;
   UINT n = (UINT) status;
   static int NO_COPY exit_state = 0;
 
@@ -939,7 +965,9 @@ do_exit (int status)
 	}
     }
 
-  if (exit_state < ES_CLOSEALL)
+  if ((hExeced && hExeced != INVALID_HANDLE_VALUE) || (n & EXIT_NOCLOSEALL))
+    n &= ~EXIT_NOCLOSEALL;
+  else if (exit_state < ES_CLOSEALL)
     {
       exit_state = ES_CLOSEALL;
       close_all_files ();
@@ -952,7 +980,10 @@ do_exit (int status)
     }
 
   if (n & EXIT_REPARENTING)
-    n &= ~EXIT_REPARENTING;
+    {
+      n &= ~EXIT_REPARENTING;
+      cleanup_pinfo = FALSE;
+    }
   else
     {
       myself->stopsig = 0;
@@ -962,7 +993,7 @@ do_exit (int status)
 	set_console_title (old_title);
 
       /* Kill orphaned children on group leader exit */
-      if (myself->has_pgid_children && myself->pid == myself->pgid)
+      if (myself->pid == myself->pgid)
 	{
 	  sigproc_printf ("%d == pgrp %d, send SIG{HUP,CONT} to stopped children",
 			  myself->pid, myself->pgid);
@@ -970,26 +1001,41 @@ do_exit (int status)
 	}
 
       /* Kill the foreground process group on session leader exit */
-      if (getpgrp () > 0 && myself->pid == myself->sid && real_tty_attached (myself))
+      if (getpgrp () > 0 && myself->pid == myself->sid && tty_attached (myself))
 	{
 	  tty *tp = cygwin_shared->tty[myself->ctty];
 	  sigproc_printf ("%d == sid %d, send SIGHUP to children",
 			  myself->pid, myself->sid);
 
-	/* CGF FIXME: This can't be right. */
 	  if (tp->getsid () == myself->sid)
-	    tp->kill_pgrp (SIGHUP);
+	    kill (-tp->getpgid (), SIGHUP);
 	}
-
       tty_terminate ();
+      cleanup_pinfo = TRUE;
     }
 
   window_terminate ();
+  fill_rusage (&myself->rusage_self, hMainProc);
+
   events_terminate ();
+
+  if (hExeced && hExeced != INVALID_HANDLE_VALUE)
+    {
+      debug_printf ("Killing(%d) non-cygwin process, handle %p", n, hExeced);
+      TerminateProcess (hExeced, n);
+      ForceCloseHandle1 (hExeced, childhProc);
+    }
+
+  if (cleanup_pinfo)
+    myself->record_death ();	// Locks pinfo mutex
+  else
+    sigproc_printf ("not cleanup_pinfo");
+
   shared_terminate ();
 
+  sigproc_printf ("calling ExitProcess %d", n);
   minimal_printf ("winpid %d, exit %d", GetCurrentProcessId (), n);
-  myself->exit (n);
+  ExitProcess (n);
 }
 
 extern "C" void
@@ -1007,61 +1053,193 @@ __api_fatal (const char *fmt, ...)
   va_start (ap, fmt);
   __small_vsprintf (buf, fmt, ap);
   va_end (ap);
-  strcat (buf, "\n");
-  int len = strlen (buf);
-  DWORD done;
-  (void) WriteFile (GetStdHandle (STD_ERROR_HANDLE), buf, len, &done, 0);
-
-  /* Make sure that the message shows up on the screen, too, since this is
-     a serious error. */
-  if (GetFileType (GetStdHandle (STD_ERROR_HANDLE)) != FILE_TYPE_CHAR)
-    {
-      HANDLE h = CreateFileA ("CONOUT$", GENERIC_READ|GENERIC_WRITE,
-			      FILE_SHARE_WRITE | FILE_SHARE_WRITE, &sec_none,
-			      OPEN_EXISTING, 0, 0);
-      if (h)
-	(void) WriteFile (h, buf, len, &done, 0);
-    }
+  small_printf ("%s\n", buf);
 
   /* We are going down without mercy.  Make sure we reset
      our process_state. */
   sigproc_terminate ();
+  myself->record_death (FALSE);
 #ifdef DEBUGGING
   (void) try_to_debug ();
 #endif
-  myself->exit (1);
+  ExitProcess (1);
 }
 
-void
-multiple_cygwin_problem (const char *what, unsigned magic_version, unsigned version)
+extern "C" {
+
+/* This struct is unused, but it illustrates the layout of a DLL
+   information block. */
+struct DLLinfo
 {
-  if (_cygwin_testing && strstr (what, "proc"))
+  char jmpinst[4];
+  HANDLE h;
+  DWORD flag;
+  char name[0];
+};
+
+/* FIXME: This is not thread-safe! */
+__asm__ ("
+msg1:
+  .ascii \"couldn't dynamically determine load address for '%s' (handle %p), %E\\0\"
+
+  .align 32
+noload:
+  popl %edx		# Get the address of the information block
+  movl 8(%edx),%eax	# Should we 'ignore' the lack
+  test $1,%eax		#  of this function?
+  jz 1f			# Nope.
+  decl %eax		# Yes.  This is the # of bytes + 1
+  popl %edx		# Caller's caller
+  addl %eax,%esp	# Pop off bytes
+  xor %eax,%eax		# Zero functional return
+  jmp *%edx		# Return
+1:
+  movl 4(%edx),%eax	# Handle value
+  pushl (%eax)
+  leal 12(%edx),%eax	# Location of name of function
+  push %eax
+  push $msg1		# The message
+  call ___api_fatal	# Print message. Never returns
+
+  .globl cygwin_dll_func_load
+cygwin_dll_func_load:
+  movl (%esp),%eax	# 'Return address' contains load info
+  addl $12,%eax		# Address of name of function to load
+  pushl %eax		# Second argument
+  movl -8(%eax),%eax	# Address of Handle to DLL
+  pushl (%eax)		# Handle to DLL
+  call _GetProcAddress@8# Load it
+  test %eax,%eax	# Success?
+  jne gotit		# Yes
+  jmp noload		# Issue an error or return
+gotit:
+  popl %ecx		# Pointer to 'return address'
+  movb $0xe0,-1(%ecx)	# Turn preceding call to a jmp *%eax
+  movl %eax,(%ecx)	# Point dispatch to address loaded above
+  jmp *%eax
+");
+
+LoadDLLinitfunc (user32)
+{
+  HANDLE h;
+  static NO_COPY LONG here = -1L;
+
+  while (InterlockedIncrement (&here))
     {
-      fork_info = NULL;
-      return;
+      InterlockedDecrement (&here);
+small_printf ("Multiple tries to read user32.dll\n");
+      Sleep (0);
     }
 
-  char buf[1024];
-  if (GetEnvironmentVariable ("CYGWIN_MISMATCH_OK", buf, sizeof (buf)))
-    return;
+  if (user32_handle)
+    /* nothing to do */;
+  else if ((h = LoadLibrary ("user32.dll")) != NULL)
+    user32_handle = h;
+  else if (!user32_handle)
+    api_fatal ("could not load user32.dll, %E");
 
-  if (CYGWIN_VERSION_MAGIC_VERSION (magic_version) == version)
-    system_printf ("%s magic number mismatch detected - %p/%p", what, magic_version, version);
-  else
-    api_fatal ("%s version mismatch detected - %p/%p.\n\
-You have multiple copies of cygwin1.dll on your system.\n\
-Search for cygwin1.dll using the Windows Start->Find/Search facility\n\
-and delete all but the most recent version.  The most recent version *should*\n\
-reside in x:\\cygwin\\bin, where 'x' is the drive on which you have\n\
-installed the cygwin distribution.", what, magic_version, version);
+  InterlockedDecrement (&here);
+  return 0;		/* Already done by another thread? */
 }
 
-#ifdef DEBUGGING
-void __stdcall
-cygbench (const char *s)
+LoadDLLinitfunc (advapi32)
 {
-  char buf[1024];
-  if (GetEnvironmentVariable ("CYGWIN_BENCH", buf, sizeof (buf)))
-    small_printf ("%05d ***** %s : %10d\n", GetCurrentProcessId (), s, strace.microseconds ());
+  HANDLE h;
+  static NO_COPY LONG here = -1L;
+
+  while (InterlockedIncrement (&here))
+    {
+      InterlockedDecrement (&here);
+small_printf ("Multiple tries to read advapi32.dll\n");
+      Sleep (0);
+    }
+
+  if (advapi32_handle)
+    /* nothing to do */;
+  else if ((h = LoadLibrary ("advapi32.dll")) != NULL)
+    advapi32_handle = h;
+  else if (!advapi32_handle)
+    api_fatal ("could not load advapi32.dll, %E");
+
+  InterlockedDecrement (&here);
+  return 0;
 }
-#endif
+
+static void dummy_autoload (void) __attribute__ ((unused));
+static void
+dummy_autoload (void)
+{
+LoadDLLinit (user32)
+LoadDLLfunc (CharToOemBuffA, 12, user32)
+LoadDLLfunc (CreateWindowExA, 48, user32)
+LoadDLLfunc (DefWindowProcA, 16, user32)
+LoadDLLfunc (DispatchMessageA, 4, user32)
+LoadDLLfunc (FindWindowA, 8, user32)
+LoadDLLfunc (GetMessageA, 16, user32)
+LoadDLLfunc (GetProcessWindowStation, 0, user32)
+LoadDLLfunc (GetThreadDesktop, 4, user32)
+LoadDLLfunc (GetUserObjectInformationA, 20, user32)
+LoadDLLfunc (KillTimer, 8, user32)
+LoadDLLfunc (MessageBoxA, 16, user32)
+LoadDLLfunc (MsgWaitForMultipleObjects, 20, user32)
+LoadDLLfunc (OemToCharBuffA, 12, user32)
+LoadDLLfunc (PeekMessageA, 20, user32)
+LoadDLLfunc (PostMessageA, 16, user32)
+LoadDLLfunc (PostQuitMessage, 4, user32)
+LoadDLLfunc (RegisterClassA, 4, user32)
+LoadDLLfunc (SendMessageA, 16, user32)
+LoadDLLfunc (SetTimer, 16, user32)
+LoadDLLfunc (SetUserObjectSecurity, 12, user32)
+
+LoadDLLinit (advapi32)
+LoadDLLfunc (AddAccessAllowedAce, 16, advapi32)
+LoadDLLfunc (AddAccessDeniedAce, 16, advapi32)
+LoadDLLfunc (AddAce, 20, advapi32)
+LoadDLLfunc (AdjustTokenPrivileges, 24, advapi32)
+LoadDLLfunc (CopySid, 12, advapi32)
+LoadDLLfunc (CreateProcessAsUserA, 44, advapi32)
+LoadDLLfuncEx (CryptAcquireContextA, 20, advapi32, 1)
+LoadDLLfuncEx (CryptGenRandom, 12, advapi32, 1)
+LoadDLLfuncEx (CryptReleaseContext, 8, advapi32, 1)
+LoadDLLfunc (DeregisterEventSource, 4, advapi32)
+LoadDLLfunc (EqualSid, 8, advapi32)
+LoadDLLfunc (GetAce, 12, advapi32)
+LoadDLLfunc (GetFileSecurityA, 20, advapi32)
+LoadDLLfunc (GetLengthSid, 4, advapi32)
+LoadDLLfunc (GetSecurityDescriptorDacl, 16, advapi32)
+LoadDLLfunc (GetSecurityDescriptorGroup, 12, advapi32)
+LoadDLLfunc (GetSecurityDescriptorOwner, 12, advapi32)
+LoadDLLfunc (GetSidIdentifierAuthority, 4, advapi32)
+LoadDLLfunc (GetSidSubAuthority, 8, advapi32)
+LoadDLLfunc (GetSidSubAuthorityCount, 4, advapi32)
+LoadDLLfunc (GetTokenInformation, 20, advapi32)
+LoadDLLfunc (GetUserNameA, 8, advapi32)
+LoadDLLfunc (ImpersonateLoggedOnUser, 4, advapi32)
+LoadDLLfunc (InitializeAcl, 12, advapi32)
+LoadDLLfunc (InitializeSecurityDescriptor, 8, advapi32)
+LoadDLLfunc (InitializeSid, 12, advapi32)
+LoadDLLfunc (IsValidSid, 4, advapi32)
+LoadDLLfunc (LogonUserA, 24, advapi32)
+LoadDLLfunc (LookupAccountNameA, 28, advapi32)
+LoadDLLfunc (LookupAccountSidA, 28, advapi32)
+LoadDLLfunc (LookupPrivilegeValueA, 12, advapi32)
+LoadDLLfunc (MakeSelfRelativeSD, 12, advapi32)
+LoadDLLfunc (OpenProcessToken, 12, advapi32)
+LoadDLLfunc (RegCloseKey, 4, advapi32)
+LoadDLLfunc (RegCreateKeyExA, 36, advapi32)
+LoadDLLfunc (RegDeleteKeyA, 8, advapi32)
+LoadDLLfunc (RegDeleteValueA, 8, advapi32)
+LoadDLLfunc (RegLoadKeyA, 12, advapi32)
+LoadDLLfunc (RegEnumKeyExA, 32, advapi32)
+LoadDLLfunc (RegOpenKeyExA, 20, advapi32)
+LoadDLLfunc (RegQueryValueExA, 24, advapi32)
+LoadDLLfunc (RegSetValueExA, 24, advapi32)
+LoadDLLfunc (RegisterEventSourceA, 8, advapi32)
+LoadDLLfunc (ReportEventA, 36, advapi32)
+LoadDLLfunc (RevertToSelf, 0, advapi32)
+LoadDLLfunc (SetKernelObjectSecurity, 12, advapi32)
+LoadDLLfunc (SetSecurityDescriptorDacl, 16, advapi32)
+LoadDLLfunc (SetSecurityDescriptorGroup, 12, advapi32)
+LoadDLLfunc (SetSecurityDescriptorOwner, 12, advapi32)
+}
+}

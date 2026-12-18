@@ -1,6 +1,6 @@
 /* grp.cc
 
-   Copyright 1996, 1997, 1998, 2000, 2001 Red Hat, Inc.
+   Copyright 1996, 1997, 1998, 2000 Cygnus Solutions.
 
    Original stubs by Jason Molenda of Cygnus Support, crash@cygnus.com
    First implementation by Gunther Ebert, gunther.ebert@ixos-leipzig.de
@@ -11,30 +11,20 @@ This software is a copyrighted work licensed under the terms of the
 Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
 details. */
 
-#include "winsup.h"
 #include <grp.h>
-#include <wininet.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <errno.h>
-#include "sync.h"
-#include "sigproc.h"
-#include "pinfo.h"
-#include "security.h"
-#include "fhandler.h"
-#include "path.h"
-#include "dtable.h"
-#include "cygerrno.h"
-#include "cygheap.h"
-#include "pwdgrp.h"
+#include "winsup.h"
 
 /* Read /etc/group only once for better performance.  This is done
    on the first call that needs information from it. */
 
+#define MAX_DOMAIN_NAME	100
+
 static NO_COPY const char *etc_group = "/etc/group";
-static struct group *group_buf;		/* group contents in memory */
-static int curr_lines;
-static int max_lines;
+static struct group *group_buf = NULL;		/* group contents in memory */
+static int curr_lines = 0;
+static int max_lines = 0;
 
 /* Position in the group cache */
 #ifdef _MT_SAFE
@@ -43,7 +33,12 @@ static int max_lines;
 static int grp_pos = 0;
 #endif
 
-static pwdgrp_check group_state;
+/* Set to 1 when /etc/group has been read in by read_etc_group (). */
+/* Functions in this file need to check the value of group_in_memory_p
+   and read in the group file if it isn't set. */
+/* FIXME: This should be static but this is called in uinfo_init outside
+   this file */
+int group_in_memory_p = 0;
 
 static int
 parse_grp (struct group &grp, const char *line)
@@ -69,37 +64,37 @@ parse_grp (struct group &grp, const char *line)
     {
       *dp++ = '\0';
       if (!strlen (grp.gr_passwd))
-	grp.gr_passwd = NULL;
+        grp.gr_passwd = NULL;
 
       grp.gr_gid = strtol (dp, NULL, 10);
       dp = strchr (dp, ':');
       if (dp)
-	{
-	  if (*++dp)
-	    {
-	      int i = 0;
-	      char *cp;
+        {
+          if (*++dp)
+            {
+              int i = 0;
+              char *cp;
 
-	      for (cp = dp; (cp = strchr (cp, ',')) != NULL; ++cp)
-		++i;
-	      char **namearray = (char **) calloc (i + 2, sizeof (char *));
-	      if (namearray)
-		{
-		  i = 0;
-		  for (cp = dp; (cp = strchr (dp, ',')) != NULL; dp = cp + 1)
-		    {
-		      *cp = '\0';
-		      namearray[i++] = dp;
-		    }
-		  namearray[i++] = dp;
-		  namearray[i] = NULL;
-		}
+              for (cp = dp; (cp = strchr (cp, ',')) != NULL; ++cp)
+                ++i;
+              char **namearray = (char **) calloc (i + 2, sizeof (char *));
+              if (namearray)
+                {
+                  i = 0;
+                  for (cp = dp; (cp = strchr (dp, ',')) != NULL; dp = cp + 1)
+                    {
+                      *cp = '\0';
+                      namearray[i++] = dp;
+                    }
+                  namearray[i++] = dp;
+                  namearray[i] = NULL;
+                }
 	      grp.gr_mem = namearray;
-	    }
-	  else
-	    grp.gr_mem = (char **) calloc (1, sizeof (char *));
-	  return 1;
-	}
+            }
+          else
+            grp.gr_mem = (char **) calloc (1, sizeof (char *));
+          return 1;
+        }
     }
   return 0;
 }
@@ -117,18 +112,7 @@ add_grp_line (const char *line)
       curr_lines++;
 }
 
-class group_lock
-{
-  pthread_mutex_t mutex;
- public:
-  group_lock (): mutex ((pthread_mutex_t) PTHREAD_MUTEX_INITIALIZER) {}
-  void arm () {pthread_mutex_lock (&mutex); }
-  ~group_lock ()
-  {
-    if (mutex != (pthread_mutex_t) PTHREAD_MUTEX_INITIALIZER)
-      pthread_mutex_unlock (&mutex);
-  }
-};
+extern PSID get_admin_sid ();
 
 /* Cygwin internal */
 /* Read in /etc/group and save contents in the group cache */
@@ -139,72 +123,50 @@ class group_lock
 void
 read_etc_group ()
 {
-  char linebuf [200];
-  char group_name [UNLEN + 1];
-  DWORD group_name_len = UNLEN + 1;
+  extern int group_sem;
+  char linebuf [ 200 ];
+  char group_name [ MAX_USER_NAME ];
+  DWORD group_name_len = MAX_USER_NAME;
 
   strncpy (group_name, "Administrators", sizeof (group_name));
 
-  static NO_COPY group_lock here;
-  if (cygwin_finished_initializing)
-    here.arm ();
+  ++group_sem;
+  FILE *f = fopen (etc_group, "rt");
+  --group_sem;
 
-  /* if we got blocked by the mutex, then etc_group may have been processed */
-  if (group_state != uninitialized)
-    return;
-
-  if (group_state != initializing)
+  if (f)
     {
-      group_state = initializing;
-      if (max_lines) /* When rereading, free allocated memory first. */
+      while (fgets (linebuf, sizeof (linebuf), f) != NULL)
 	{
-	  for (int i = 0; i < curr_lines; ++i)
-	    {
-	      free (group_buf[i].gr_name);
-	      free (group_buf[i].gr_mem);
-	    }
-	  curr_lines = 0;
+	  if (strlen (linebuf))
+	    add_grp_line (linebuf);
 	}
 
-      FILE *f = fopen (etc_group, "rt");
-
-      if (f)
+      fclose (f);
+    }
+  else /* /etc/group doesn't exist -- create default one in memory */
+    {
+      char domain_name [ MAX_DOMAIN_NAME ];
+      DWORD domain_name_len = MAX_DOMAIN_NAME;
+      SID_NAME_USE acType;
+      debug_printf ("Emulating /etc/group");
+      if (! LookupAccountSidA (NULL ,
+				get_admin_sid () ,
+				group_name,
+				&group_name_len,
+				domain_name,
+				&domain_name_len,
+				&acType))
 	{
-	  while (fgets (linebuf, sizeof (linebuf), f) != NULL)
-	    {
-	      if (strlen (linebuf))
-		add_grp_line (linebuf);
-	    }
+	  strcpy (group_name, "unknown");
+	  debug_printf ("Failed to get local admins group name. %E");
+        }
 
-	  group_state.set_last_modified (f);
-	  fclose (f);
-	  group_state = loaded;
-	}
-      else /* /etc/group doesn't exist -- create default one in memory */
-	{
-	  char domain_name [INTERNET_MAX_HOST_NAME_LENGTH + 1];
-	  DWORD domain_name_len = INTERNET_MAX_HOST_NAME_LENGTH + 1;
-	  SID_NAME_USE acType;
-	  debug_printf ("Emulating /etc/group");
-	  if (! LookupAccountSidA (NULL ,
-				    well_known_admins_sid,
-				    group_name,
-				    &group_name_len,
-				    domain_name,
-				    &domain_name_len,
-				    &acType))
-	    {
-	      strcpy (group_name, "unknown");
-	      debug_printf ("Failed to get local admins group name. %E");
-	    }
-
-	  snprintf (linebuf, sizeof (linebuf), "%s::%u:\n", group_name, (unsigned) DEFAULT_GID);
-	  add_grp_line (linebuf);
-	  group_state = emulated;
-	}
+      snprintf (linebuf, sizeof (linebuf), "%s::%u:\n", group_name, DEFAULT_GID);
+      add_grp_line (linebuf);
     }
 
-  return;
+  group_in_memory_p = 1;
 }
 
 extern "C"
@@ -212,25 +174,25 @@ struct group *
 getgrgid (gid_t gid)
 {
   struct group * default_grp = NULL;
-  if (group_state  <= initializing)
+  if (!group_in_memory_p)
     read_etc_group();
 
   for (int i = 0; i < curr_lines; i++)
     {
       if (group_buf[i].gr_gid == DEFAULT_GID)
-	default_grp = group_buf + i;
+        default_grp = group_buf + i;
       if (group_buf[i].gr_gid == gid)
-	return group_buf + i;
+        return group_buf + i;
     }
 
-  return allow_ntsec ? NULL : default_grp;
+  return default_grp;
 }
 
 extern "C"
 struct group *
 getgrnam (const char *name)
 {
-  if (group_state  <= initializing)
+  if (!group_in_memory_p)
     read_etc_group();
 
   for (int i = 0; i < curr_lines; i++)
@@ -252,7 +214,7 @@ extern "C"
 struct group *
 getgrent()
 {
-  if (group_state  <= initializing)
+  if (!group_in_memory_p)
     read_etc_group();
 
   if (grp_pos < curr_lines)
@@ -268,97 +230,49 @@ setgrent ()
   grp_pos = 0;
 }
 
-/* Internal function. ONLY USE THIS INTERNALLY, NEVER `getgrent'!!! */
-struct group *
-internal_getgrent (int pos)
-{
-  if (group_state  <= initializing)
-    read_etc_group();
-
-  if (pos < curr_lines)
-    return group_buf + pos;
-  return NULL;
-}
-
 int
 getgroups (int gidsetsize, gid_t *grouplist, gid_t gid, const char *username)
 {
-  HANDLE hToken = NULL;
-  DWORD size;
-  int cnt = 0;
-  struct group *gr;
-
-  if (group_state  <= initializing)
+  if (!group_in_memory_p)
     read_etc_group();
 
-  if (allow_ntsec &&
-      OpenProcessToken (hMainProc, TOKEN_QUERY, &hToken))
-    {
-      if (GetTokenInformation (hToken, TokenGroups, NULL, 0, &size)
-	  || GetLastError () == ERROR_INSUFFICIENT_BUFFER)
-	{
-	  char buf[size];
-	  TOKEN_GROUPS *groups = (TOKEN_GROUPS *) buf;
+  int cnt = 0;
 
-	  if (GetTokenInformation (hToken, TokenGroups, buf, size, &size))
-	    {
-	      cygsid sid;
-
-	      for (int gidx = 0; (gr = internal_getgrent (gidx)); ++gidx)
-		if (sid.getfromgr (gr))
-		  for (DWORD pg = 0; pg < groups->GroupCount; ++pg)
-		    if (sid == groups->Groups[pg].Sid)
-		      {
-			if (cnt < gidsetsize)
-			  grouplist[cnt] = gr->gr_gid;
-			++cnt;
-			if (gidsetsize && cnt > gidsetsize)
-			  {
-			    CloseHandle (hToken);
-			    goto error;
-			  }
-			break;
-		      }
-	    }
-	}
-      else
-	debug_printf ("%d = GetTokenInformation(NULL) %E", size);
-      CloseHandle (hToken);
-      if (cnt)
-	return cnt;
-    }
-
-  for (int gidx = 0; (gr = internal_getgrent (gidx)); ++gidx)
-    if (gid == gr->gr_gid)
+  for (int i = 0; i < curr_lines; ++i)
+    if (gid == group_buf[i].gr_gid)
       {
-	if (cnt < gidsetsize)
-	  grouplist[cnt] = gr->gr_gid;
-	++cnt;
-	if (gidsetsize && cnt > gidsetsize)
-	  goto error;
+        if (cnt < gidsetsize)
+          grouplist[cnt] = group_buf[i].gr_gid;
+        ++cnt;
+        if (gidsetsize && cnt >= gidsetsize)
+          goto out;
       }
-    else if (gr->gr_mem)
-      for (int gi = 0; gr->gr_mem[gi]; ++gi)
-	if (strcasematch (username, gr->gr_mem[gi]))
-	  {
-	    if (cnt < gidsetsize)
-	      grouplist[cnt] = gr->gr_gid;
-	    ++cnt;
-	    if (gidsetsize && cnt > gidsetsize)
-	      goto error;
-	  }
+    else if (group_buf[i].gr_mem)
+      for (int gi = 0; group_buf[i].gr_mem[gi]; ++gi)
+        if (strcasematch (username, group_buf[i].gr_mem[gi]))
+          {
+            if (cnt < gidsetsize)
+              grouplist[cnt] = group_buf[i].gr_gid;
+            ++cnt;
+            if (gidsetsize && cnt >= gidsetsize)
+              goto out;
+          }
+out:
   return cnt;
-
-error:
-  set_errno (EINVAL);
-  return -1;
 }
 
 extern "C"
 int
 getgroups (int gidsetsize, gid_t *grouplist)
 {
-  return getgroups (gidsetsize, grouplist, myself->gid, cygheap->user.name ());
+#if 0
+  if (gidsetsize <= 0)
+      return 0;
+  grouplist[0] = myself->gid;
+  return 1;
+#else
+  return getgroups (gidsetsize, grouplist, myself->gid, myself->username);
+#endif
 }
 
 extern "C"

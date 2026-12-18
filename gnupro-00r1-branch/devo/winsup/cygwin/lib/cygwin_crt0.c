@@ -1,6 +1,6 @@
 /* cygwin_crt0.cc: crt0 for cygwin
 
-   Copyright 2000, 2001 Red Hat, Inc.
+   Copyright 2000 Cygnus Solutions.
 
 This file is part of Cygwin.
 
@@ -11,8 +11,9 @@ details. */
 #undef __INSIDE_CYGWIN__
 #include <windows.h>
 #include <sys/cygwin.h>
-#include <stdlib.h>
 #include "crt0.h"
+
+#define alloca __builtin_alloca
 
 extern void dll_crt0__FP11per_process (struct per_process *)  __declspec (dllimport) __attribute ((noreturn));
 
@@ -29,5 +30,5 @@ cygwin_crt0 (MainFunc f)
       memset (u, 0, sizeof (u));
       (void) _cygwin_crt0_common (f, u);
     }
-  dll_crt0__FP11per_process (u);	/* Jump into the dll, never to return */
+  dll_crt0__FP11per_process (u); 	/* Jump into the dll, never to return */
 }

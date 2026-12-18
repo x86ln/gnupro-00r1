@@ -1,5 +1,5 @@
 # Makefile.in for windows stuff
-# Copyright 1995, 1996, 1997, 1998, 1999, 2000 Red Hat, Inc.
+# Copyright 1995, 1996, 1997, 1998, 1999 Cygnus Solutions.
 #
 # This file is part of Cygwin.
 #
@@ -39,9 +39,8 @@ includedir:=@includedir@
 SUBDIRS=@SUBDIRS@
 INSTALL_SUBDIRS=${patsubst %,install_%,$(SUBDIRS)}
 CLEAN_SUBDIRS=${patsubst %,clean_%,$(SUBDIRS)}
-ZLIB=${findstring zlib,$(SUBDIRS)}
 
-.PHONY: all install clean all-info info install-info check \
+.PHONY: all install clean all-info info install-info \
 	$(SUBDIRS) $(INSTALL_SUBDIRS) $(CLEAN_SUBDIRS)
 
 .SUFFIXES:
@@ -67,19 +66,13 @@ install-info:
 info:
 
 $(SUBDIRS):
-	@if cd $@ 2>/dev/null; then \
-	    $(MAKE) all || exit 1; \
-	fi || exit 0
+	@$(MAKE) -C $@ all
 
 $(INSTALL_SUBDIRS):
-	@if cd ${patsubst install_%,%,$@} 2>/dev/null; then \
-	    $(MAKE) install || exit 1; \
-	fi || exit 0
+	@$(MAKE) -C ${patsubst install_%,%,$@} install
 
 $(CLEAN_SUBDIRS):
-	@if cd ${patsubst clean_%,%,$@} 2>/dev/null; then \
-	    $(MAKE) clean || exit 1; \
-	fi || exit 0
+	@$(MAKE) -C ${patsubst clean_%,%,$@} clean
 
 .PRECIOUS: Makefile
 
@@ -88,32 +81,3 @@ Makefile: Makefile.in $(srcdir)/configure.in config.status
 
 config.status: configure
 	$(SHELL) config.status --recheck
-
-check: cygwin
-	@if [ -f testsuite/config.status ]; then \
-	    cd testsuite; \
-	else \
-	    (mkdir testsuite 2>/dev/null || exit 0); \
-	    cd testsuite; \
-	    sed -n -e '1,/^done/{' -e 's%/cygwin%/testsuite%g; ' -e 'p; }'  ../cygwin/config.status > config.status; \
-	    chmod a+x config.status; \
-	    sh ./config.status --recheck; \
-	    sh ./config.status; \
-	fi; \
-	$(MAKE) check
-
-utils: cygwin mingw
-
-mingw: w32api
-
-cygwin: w32api
-
-cinstall: mingw bz2lib $(ZLIB)
-
-install_utils: cygwin mingw
-
-install_mingw: w32api
-
-install_cygwin: w32api
-
-install_cinstall: mingw bz2lib $(ZLIB)

@@ -1,6 +1,6 @@
 /* exec.cc: exec system call support.
 
-   Copyright 1996, 1997, 1998, 2000, 2001 Red Hat, Inc.
+   Copyright 1996, 1997, 1998, 2000 Cygnus Solutions.
 
 This file is part of Cygwin.
 
@@ -8,24 +8,18 @@ This software is a copyrighted work licensed under the terms of the
 Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
 details. */
 
-#include "winsup.h"
 #include <unistd.h>
 #include <stdlib.h>
 #include <errno.h>
+#include <ctype.h>
 #include <process.h>
-#include "perprocess.h"
-#include "security.h"
-#include "fhandler.h"
-#include "path.h"
-#include "sync.h"
-#include "sigproc.h"
-#include "pinfo.h"
-#include "environ.h"
+#include "winsup.h"
 
 /* This is called _execve and not execve because the real execve is defined
    in libc/posix/execve.c.  It calls us.  */
 
-extern "C" int
+extern "C"
+int
 _execve (const char *path, char *const argv[], char *const envp[])
 {
   static char *const empty_env[] = { 0 };
@@ -35,7 +29,8 @@ _execve (const char *path, char *const argv[], char *const envp[])
   return _spawnve (NULL, _P_OVERLAY, path, argv, envp);
 }
 
-extern "C" int
+extern "C"
+int
 execl (const char *path, const char *arg0, ...)
 {
   int i;
@@ -50,19 +45,21 @@ execl (const char *path, const char *arg0, ...)
   while (argv[i++] != NULL);
   va_end (args);
   MALLOC_CHECK;
-  return _execve (path, (char * const  *) argv, cur_environ ());
+  return _execve (path, (char * const  *) argv, *user_data->envptr);
 }
 
-extern "C" int
+extern "C"
+int
 execv (const char *path, char * const *argv)
 {
   MALLOC_CHECK;
-  return _execve (path, (char * const *) argv, cur_environ ());
+  return _execve (path, (char * const *) argv, *user_data->envptr);
 }
 
 /* the same as a standard exec() calls family, but with NT security support */
 
-extern "C" pid_t
+extern "C"
+pid_t
 sexecve (HANDLE hToken, const char *path, const char *const argv[],
 	 const char *const envp[])
 {
@@ -70,7 +67,8 @@ sexecve (HANDLE hToken, const char *path, const char *const argv[],
   return -1;
 }
 
-extern "C" int
+extern "C"
+int
 sexecl (HANDLE hToken, const char *path, const char *arg0, ...)
 {
   int i;
@@ -88,10 +86,11 @@ sexecl (HANDLE hToken, const char *path, const char *arg0, ...)
   va_end (args);
 
   MALLOC_CHECK;
-  return sexecve (hToken, path, (char * const *) argv, cur_environ ());
+  return sexecve (hToken, path, (char * const *) argv, *user_data->envptr);
 }
 
-extern "C" int
+extern "C"
+int
 sexecle (HANDLE hToken, const char *path, const char *arg0, ...)
 {
   int i;
@@ -114,7 +113,8 @@ sexecle (HANDLE hToken, const char *path, const char *arg0, ...)
   return sexecve(hToken, path, (char * const *) argv, (char * const *) envp);
 }
 
-extern "C" int
+extern "C"
+int
 sexeclp (HANDLE hToken, const char *path, const char *arg0, ...)
 {
   int i;
@@ -132,10 +132,12 @@ sexeclp (HANDLE hToken, const char *path, const char *arg0, ...)
   va_end (args);
 
   MALLOC_CHECK;
-  return sexecvpe (hToken, path, (const char * const *) argv, cur_environ ());
+  return sexecvpe (hToken, path, (const char * const *) argv,
+					      *user_data->envptr);
 }
 
-extern "C" int
+extern "C"
+int
 sexeclpe (HANDLE hToken, const char *path, const char *arg0, ...)
 {
   int i;
@@ -158,18 +160,20 @@ sexeclpe (HANDLE hToken, const char *path, const char *arg0, ...)
   return sexecvpe (hToken, path, argv, envp);
 }
 
-extern "C" int
+extern "C"
+int
 sexecv (HANDLE hToken, const char *path, const char * const *argv)
 {
   MALLOC_CHECK;
-  return sexecve (hToken, path, argv, cur_environ ());
+  return sexecve (hToken, path, argv, *user_data->envptr);
 }
 
-extern "C" int
+extern "C"
+int
 sexecp (HANDLE hToken, const char *path, const char * const *argv)
 {
   MALLOC_CHECK;
-  return sexecvpe (hToken, path, argv, cur_environ ());
+  return sexecvpe (hToken, path, argv, *user_data->envptr);
 }
 
 /*
@@ -189,25 +193,12 @@ strccpy (char *s1, const char **s2, char c)
   return s1;
 }
 
-extern "C" int
+extern "C"
+int
 sexecvpe (HANDLE hToken, const char *file, const char * const *argv,
 	  const char *const *envp)
 {
   path_conv buf;
   MALLOC_CHECK;
   return sexecve (hToken, find_exec (file, buf), argv, envp);
-}
-
-extern "C" int
-execvp (const char *path, char * const *argv)
-{
-  path_conv buf;
-  return  execv (find_exec (path, buf), argv);
-}
-
-extern "C" int
-execvpe (const char *path, char * const *argv, char *const *envp)
-{
-  path_conv buf;
-  return  execve (find_exec (path, buf), argv, envp);
 }

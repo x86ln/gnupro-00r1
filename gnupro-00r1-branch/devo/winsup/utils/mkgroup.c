@@ -14,47 +14,15 @@
 #include <stdio.h>
 #include <windows.h>
 #include <sys/cygwin.h>
-#include <getopt.h>
 #include <lmaccess.h>
 #include <lmapibuf.h>
 
 SID_IDENTIFIER_AUTHORITY sid_world_auth = {SECURITY_WORLD_SID_AUTHORITY};
 SID_IDENTIFIER_AUTHORITY sid_nt_auth = {SECURITY_NT_AUTHORITY};
 
-NET_API_STATUS WINAPI (*netapibufferfree)(PVOID);
-NET_API_STATUS WINAPI (*netgroupenum)(LPWSTR,DWORD,PBYTE*,DWORD,PDWORD,PDWORD,PDWORD);
-NET_API_STATUS WINAPI (*netlocalgroupenum)(LPWSTR,DWORD,PBYTE*,DWORD,PDWORD,PDWORD,PDWORD);
-NET_API_STATUS WINAPI (*netlocalgroupgetmembers)(LPWSTR,LPWSTR,DWORD,PBYTE*,DWORD,PDWORD,PDWORD,PDWORD);
-NET_API_STATUS WINAPI (*netgetdcname)(LPWSTR,LPWSTR,PBYTE*);
-NET_API_STATUS WINAPI (*netgroupgetusers)(LPWSTR,LPWSTR,DWORD,PBYTE*,DWORD,PDWORD,PDWORD,PDWORD);
-
 #ifndef min
 #define min(a,b) (((a)<(b))?(a):(b))
 #endif
-
-BOOL
-load_netapi ()
-{
-  HANDLE h = LoadLibrary ("netapi32.dll");
-
-  if (!h)
-    return FALSE;
-
-  if (!(netapibufferfree = (void *) GetProcAddress (h, "NetApiBufferFree")))
-    return FALSE;
-  if (!(netgroupenum = (void *) GetProcAddress (h, "NetGroupEnum")))
-    return FALSE;
-  if (!(netgroupgetusers = (void *) GetProcAddress (h, "NetGroupGetUsers")))
-    return FALSE;
-  if (!(netlocalgroupenum = (void *) GetProcAddress (h, "NetLocalGroupEnum")))
-    return FALSE;
-  if (!(netlocalgroupgetmembers = (void *) GetProcAddress (h, "NetLocalGroupGetMembers")))
-    return FALSE;
-  if (!(netgetdcname = (void *) GetProcAddress (h, "NetGetDCName")))
-    return FALSE;
-
-  return TRUE;
-}
 
 char *
 put_sid (PSID sid)
@@ -98,46 +66,17 @@ psx_dir (char *in, char *out)
 }
 
 void
-uni2ansi (LPWSTR wcs, char *mbs, int size)
+uni2ansi (LPWSTR wcs, char *mbs)
 {
   if (wcs)
-    WideCharToMultiByte (CP_ACP, 0, wcs, -1, mbs, size, NULL, NULL);
+    wcstombs (mbs, wcs, (wcslen (wcs) + 1) * sizeof (WCHAR));
+
   else
     *mbs = '\0';
 }
 
-void
-enum_local_users (LPWSTR groupname)
-{
-  LOCALGROUP_MEMBERS_INFO_1 *buf1;
-  DWORD entries = 0;
-  DWORD total = 0;
-  DWORD reshdl = 0;
-
-  if (!netlocalgroupgetmembers (NULL, groupname,
-				1, (LPBYTE *) &buf1,
-				MAX_PREFERRED_LENGTH,
-				&entries, &total, &reshdl))
-    {
-      int i, first = 1;
-
-      for (i = 0; i < entries; ++i)
-	if (buf1[i].lgrmi1_sidusage == SidTypeUser)
-	  {
-	    char user[256];
-
-	    if (!first)
-	      printf (",");
-	    first = 0;
-	    uni2ansi (buf1[i].lgrmi1_name, user, sizeof (user));
-	    printf ("%s", user);
-	  }
-      netapibufferfree (buf1);
-    }
-}
-
 int
-enum_local_groups (int print_sids, int print_users)
+enum_local_groups (int print_sids)
 {
   LOCALGROUP_INFO_0 *buffer;
   DWORD entriesread = 0;
@@ -149,7 +88,7 @@ enum_local_groups (int print_sids, int print_users)
     {
       DWORD i;
 
-      rc = netlocalgroupenum (NULL, 0, (LPBYTE *) &buffer, 1024,
+      rc = NetLocalGroupEnum (NULL, 0, (LPBYTE *) & buffer, 1024,
 			      &entriesread, &totalentries, &resume_handle);
       switch (rc)
 	{
@@ -162,7 +101,7 @@ enum_local_groups (int print_sids, int print_users)
 	  break;
 
 	default:
-	  fprintf (stderr, "NetLocalGroupEnum() failed with %ld\n", rc);
+	  fprintf (stderr, "NetUserEnum() failed with %ld\n", rc);
 	  exit (1);
 	}
 
@@ -176,7 +115,7 @@ enum_local_groups (int print_sids, int print_users)
 	  DWORD sid_length = 1024;
 	  DWORD gid;
 	  SID_NAME_USE acc_type;
-	  uni2ansi (buffer[i].lgrpi0_name, localgroup_name, sizeof (localgroup_name));
+	  uni2ansi (buffer[i].lgrpi0_name, localgroup_name);
 
 	  if (!LookupAccountName (NULL, localgroup_name, psid,
 				  &sid_length, domain_name, &domname_len,
@@ -209,15 +148,12 @@ enum_local_groups (int print_sids, int print_users)
 
 	  gid = *GetSidSubAuthority (psid, *GetSidSubAuthorityCount(psid) - 1);
 
-	  printf ("%s:%s:%ld:", localgroup_name,
-                                print_sids ? put_sid (psid) : "",
-                                gid);
-	  if (print_users)
-	    enum_local_users (buffer[i].lgrpi0_name);
-	  printf ("\n");
+	  printf ("%s:%s:%ld:\n", localgroup_name,
+                                  print_sids ? put_sid (psid) : "",
+                                  gid);
 	}
 
-      netapibufferfree (buffer);
+      NetApiBufferFree (buffer);
 
     }
   while (rc == ERROR_MORE_DATA);
@@ -226,36 +162,7 @@ enum_local_groups (int print_sids, int print_users)
 }
 
 void
-enum_users (LPWSTR servername, LPWSTR groupname)
-{
-  GROUP_USERS_INFO_0 *buf1;
-  DWORD entries = 0;
-  DWORD total = 0;
-  DWORD reshdl = 0;
-
-  if (!netgroupgetusers (servername, groupname,
-			 0, (LPBYTE *) &buf1,
-			 MAX_PREFERRED_LENGTH,
-			 &entries, &total, &reshdl))
-    {
-      int i, first = 1;
-
-      for (i = 0; i < entries; ++i)
-	{
-	  char user[256];
-
-	  if (!first)
-	    printf (",");
-	  first = 0;
-	  uni2ansi (buf1[i].grui0_name, user, sizeof (user));
-	  printf ("%s", user);
-	}
-      netapibufferfree (buf1);
-    }
-}
-
-void
-enum_groups (LPWSTR servername, int print_sids, int print_users, int id_offset)
+enum_groups (LPWSTR servername, int print_sids)
 {
   GROUP_INFO_2 *buffer;
   DWORD entriesread = 0;
@@ -265,13 +172,13 @@ enum_groups (LPWSTR servername, int print_sids, int print_users, int id_offset)
   char ansi_srvname[256];
 
   if (servername)
-    uni2ansi (servername, ansi_srvname, sizeof (ansi_srvname));
+    uni2ansi (servername, ansi_srvname);
 
   do
     {
       DWORD i;
 
-      rc = netgroupenum (servername, 2, (LPBYTE *) & buffer, 1024,
+      rc = NetGroupEnum (servername, 2, (LPBYTE *) & buffer, 1024,
 		         &entriesread, &totalentries, &resume_handle);
       switch (rc)
 	{
@@ -284,7 +191,7 @@ enum_groups (LPWSTR servername, int print_sids, int print_users, int id_offset)
 	  break;
 
 	default:
-	  fprintf (stderr, "NetGroupEnum() failed with %ld\n", rc);
+	  fprintf (stderr, "NetUserEnum() failed with %ld\n", rc);
 	  exit (1);
 	}
 
@@ -299,7 +206,7 @@ enum_groups (LPWSTR servername, int print_sids, int print_users, int id_offset)
 	  SID_NAME_USE acc_type;
 
 	  int gid = buffer[i].grpi2_group_id;
-	  uni2ansi (buffer[i].grpi2_name, groupname, sizeof (groupname));
+	  uni2ansi (buffer[i].grpi2_name, groupname);
           if (print_sids)
             {
               if (!LookupAccountName (servername ? ansi_srvname : NULL,
@@ -339,97 +246,37 @@ enum_groups (LPWSTR servername, int print_sids, int print_users, int id_offset)
                     }
                 }
             }
-	  printf ("%s:%s:%d:", groupname,
-                               print_sids ? put_sid (psid) : "",
-                               gid + id_offset);
-	  if (print_users)
-	    enum_users (servername, buffer[i].grpi2_name);
-	  printf ("\n");
+	  printf ("%s:%s:%d:\n", groupname,
+                                 print_sids ? put_sid (psid) : "",
+                                 gid);
 	}
 
-      netapibufferfree (buffer);
+      NetApiBufferFree (buffer);
 
     }
   while (rc == ERROR_MORE_DATA);
 
   if (servername)
-    netapibufferfree (servername);
+    NetApiBufferFree (servername);
 }
 
 void
-print_special (int print_sids,
-	       PSID_IDENTIFIER_AUTHORITY auth, BYTE cnt,
-	       DWORD sub1, DWORD sub2, DWORD sub3, DWORD sub4,
-	       DWORD sub5, DWORD sub6, DWORD sub7, DWORD sub8)
-{
-  char name[256], dom[256];
-  DWORD len, len2, rid;
-  PSID sid;
-  SID_NAME_USE use;
-
-  if (AllocateAndInitializeSid (auth, cnt, sub1, sub2, sub3, sub4,
-  				sub5, sub6, sub7, sub8, &sid))
-    {
-      if (LookupAccountSid (NULL, sid,
-			    name, (len = 256, &len),
-			    dom, (len2 = 256, &len),
-			    &use))
-	{
-	  if (sub8)
-	    rid = sub8;
-	  else if (sub7)
-	    rid = sub7;
-	  else if (sub6)
-	    rid = sub6;
-	  else if (sub5)
-	    rid = sub5;
-	  else if (sub4)
-	    rid = sub4;
-	  else if (sub3)
-	    rid = sub3;
-	  else if (sub2)
-	    rid = sub2;
-	  else
-	    rid = sub1;
-	  printf ("%s:%s:%lu:\n", name,
-				 print_sids ? put_sid (sid) : "",
-				 rid);
-        }
-      FreeSid (sid);
-    }
-}
-
-int
 usage ()
 {
-  fprintf (stderr, "Usage: mkgroup [OPTION]... [domain]\n\n");
-  fprintf (stderr, "This program prints a /etc/group file to stdout\n\n");
+  fprintf (stderr, "\n");
+  fprintf (stderr, "usage: mkgroup <options> [domain]\n\n");
+  fprintf (stderr, "This program prints group information to stdout\n\n");
   fprintf (stderr, "Options:\n");
-  fprintf (stderr, "   -l,--local             print local group information\n");
-  fprintf (stderr, "   -d,--domain            print global group information from the domain\n");
-  fprintf (stderr, "                          specified (or from the current domain if there is\n");
-  fprintf (stderr, "                          no domain specified)\n");
-  fprintf (stderr, "   -o,--id-offset offset  change the default offset (10000) added to uids\n");
-  fprintf (stderr, "                          in domain accounts.\n");
-  fprintf (stderr, "   -s,--no-sids           don't print SIDs in pwd field\n");
-  fprintf (stderr, "                          (this affects ntsec)\n");
-  fprintf (stderr, "   -u,--users             print user list in gr_mem field\n");
-  fprintf (stderr, "   -?,--help              print this message\n\n");
-  fprintf (stderr, "One of `-l' or `-d' must be given on NT/W2K.\n");
-  return 1;
+  fprintf (stderr, "    -l,--local           print pseudo group information if there is\n");
+  fprintf (stderr, "                         no domain\n");
+  fprintf (stderr, "    -d,--domain          print global group information from the domain\n");
+  fprintf (stderr, "                         specified (or from the current domain if there is\n");
+  fprintf (stderr, "                         no domain specified)\n");
+  fprintf (stderr, "    -s,--no-sids         don't print SIDs in pwd field\n");
+  fprintf (stderr, "                         (this affects ntsec)\n");
+  fprintf (stderr, "    -?,--help            print this message\n\n");
+  exit (1);
 }
-
-struct option longopts[] = {
-  {"local", no_argument, NULL, 'l'},
-  {"domain", no_argument, NULL, 'd'},
-  {"id-offset", required_argument, NULL, 'o'},
-  {"no-sids", no_argument, NULL, 's'},
-  {"users", no_argument, NULL, 'u'},
-  {"help", no_argument, NULL, 'h'},
-  {0, no_argument, NULL, 0}
-};
-
-char opts[] = "ldo:suh";
 
 int
 main (int argc, char **argv)
@@ -440,122 +287,114 @@ main (int argc, char **argv)
   int print_local = 0;
   int print_domain = 0;
   int print_sids = 1;
-  int print_users = 0;
   int domain_specified = 0;
-  int id_offset = 10000;
   int i;
 
   char name[256], dom[256];
   DWORD len, len2;
-  PSID csid;
+  PSID sid, csid;
   SID_NAME_USE use;
 
-  if (GetVersion () < 0x80000000)
+  if (argc == 1)
+    usage ();
+
+  else
     {
-      if (argc == 1)
-	return usage ();
-      else
+      for (i = 1; i < argc; i++)
 	{
-	  while ((i = getopt_long (argc, argv, opts, longopts, NULL)) != EOF)
-	    switch (i)
-	      {
-	      case 'l':
-		print_local = 1;
-		break;
-	      case 'd':
-		print_domain = 1;
-		break;
-	      case 'o':
-		id_offset = strtol (optarg, NULL, 10);
-		break;
-	      case 's':
-		print_sids = 0;
-		break;
-	      case 'u':
-		print_users = 1;
-		break;
-	      case 'h':
-		return usage ();
-	      default:
-		fprintf (stderr, "Try `%s --help' for more information.\n", argv[0]);
-		return 1;
-	      }
-	  if (!print_local && !print_domain)
+	  if (!strcmp (argv[i], "-l") || !strcmp (argv[i], "--local"))
+	    print_local = 1;
+
+	  else if (!strcmp (argv[i], "-d") || !strcmp (argv[i], "--domain"))
+	    print_domain = 1;
+
+	  else if (!strcmp (argv[i], "-s") || !strcmp (argv[i], "--no-sids"))
+	    print_sids = 0;
+
+	  else if (!strcmp (argv[i], "-?") || !strcmp (argv[i], "--help"))
+	    usage ();
+
+	  else
 	    {
-	      fprintf (stderr, "%s: Specify one of `-l' or `-d'\n", argv[0]);
-	      return 1;
-	    }
-	  if (optind < argc)
-	    {
-	      if (!print_domain)
-		{
-		  fprintf (stderr, "%s: A domain name is only accepted "
-				   "when `-d' is given.\n", argv[0]);
-		  return 1;
-		}
-	      mbstowcs (domain_name, argv[optind], (strlen (argv[optind]) + 1));
+	      mbstowcs (domain_name, argv[i], strlen (argv[i]) + 1);
 	      domain_specified = 1;
 	    }
 	}
     }
 
-  /* This takes Windows 9x/ME into account. */
-  if (GetVersion () >= 0x80000000)
-    {
-      printf ("unknown::%ld:\n", DOMAIN_ALIAS_RID_ADMINS);
-      return 0;
-    }
-  
-  if (!load_netapi ())
-    {
-      fprintf (stderr, "Failed loading symbols from netapi32.dll "
-      		       "with error %lu\n", GetLastError ());
-      return 1;
-    }
-
   /*
    * Get `Everyone' group
   */
-  print_special (print_sids, &sid_world_auth, 1, SECURITY_WORLD_RID,
-			     0, 0, 0, 0, 0, 0, 0);
+  if (AllocateAndInitializeSid (&sid_world_auth, 1, SECURITY_WORLD_RID,
+				0, 0, 0, 0, 0, 0, 0, &sid))
+    {
+      if (LookupAccountSid (NULL, sid,
+			    name, (len = 256, &len),
+			    dom, (len2 = 256, &len),
+			    &use))
+	printf ("%s:%s:%ld:\n", name,
+                               print_sids ? put_sid (sid) : "",
+                               SECURITY_WORLD_RID);
+      FreeSid (sid);
+    }
+
   /*
    * Get `system' group
   */
-  print_special (print_sids, &sid_nt_auth, 1, SECURITY_LOCAL_SYSTEM_RID,
-			     0, 0, 0, 0, 0, 0, 0);
+  if (AllocateAndInitializeSid (&sid_nt_auth, 1, SECURITY_LOCAL_SYSTEM_RID,
+				0, 0, 0, 0, 0, 0, 0, &sid))
+    {
+      if (LookupAccountSid (NULL, sid,
+			    name, (len = 256, &len),
+			    dom, (len2 = 256, &len),
+			    &use))
+	printf ("%s:%s:%ld:\n", name,
+                               print_sids ? put_sid (sid) : "",
+                               SECURITY_LOCAL_SYSTEM_RID);
+      FreeSid (sid);
+    }
+
   if (print_local)
     {
       /*
        * Get `None' group
       */
-      len = 256;
-      GetComputerName (name, &len);
+      GetComputerName (name, (len = 256, &len));
       csid = (PSID) malloc (1024);
-      len = 1024;
-      len2 = 256;
       LookupAccountName (NULL, name,
-			 csid, &len,
-			 dom, &len,
+			 csid, (len = 1024, &len),
+			 dom, (len2 = 256, &len),
 			 &use);
-      print_special (print_sids, GetSidIdentifierAuthority (csid), 5,
-				 *GetSidSubAuthority (csid, 0),
-				 *GetSidSubAuthority (csid, 1),
-				 *GetSidSubAuthority (csid, 2),
-				 *GetSidSubAuthority (csid, 3),
-				 513,
-				 0,
-				 0,
-				 0);
+      if (AllocateAndInitializeSid (GetSidIdentifierAuthority (csid),
+				    5,
+				    *GetSidSubAuthority (csid, 0),
+				    *GetSidSubAuthority (csid, 1),
+				    *GetSidSubAuthority (csid, 2),
+				    *GetSidSubAuthority (csid, 3),
+				    513,
+				    0,
+				    0,
+				    0,
+				    &sid))
+	{
+	  if (LookupAccountSid (NULL, sid,
+				name, (len = 256, &len),
+				dom, (len2 = 256, &len),
+				&use))
+            printf ("%s:%s:513:\n", name,
+                                   print_sids ? put_sid (sid) : "");
+	  FreeSid (sid);
+	}
       free (csid);
     }
 
   if (print_domain)
     {
       if (domain_specified)
-	rc = netgetdcname (NULL, domain_name, (LPBYTE *) & servername);
+	rc = NetGetDCName (NULL, domain_name, (LPBYTE *) & servername);
 
       else
-	rc = netgetdcname (NULL, NULL, (LPBYTE *) & servername);
+	rc = NetGetDCName (NULL, NULL, (LPBYTE *) & servername);
 
       if (rc != ERROR_SUCCESS)
 	{
@@ -563,11 +402,11 @@ main (int argc, char **argv)
 	  exit (1);
 	}
 
-      enum_groups (servername, print_sids, print_users, id_offset);
+      enum_groups (servername, print_sids);
     }
 
   if (print_local)
-    enum_local_groups (print_sids, print_users);
+    enum_local_groups (print_sids);
 
   return 0;
 }

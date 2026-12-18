@@ -1,6 +1,6 @@
 /* resource.cc: getrusage () and friends.
 
-   Copyright 1996, 1997, 1998, 2000, 2001 Red Hat, Inc.
+   Copyright 1996, 1997, 1998, 2000 Cygnus Solutions.
 
    Written by Steve Chamberlain (sac@cygnus.com), Doug Evans (dje@cygnus.com),
    Geoffrey Noer (noer@cygnus.com) of Cygnus Support.
@@ -12,15 +12,9 @@ This software is a copyrighted work licensed under the terms of the
 Cygwin license.  Please consult the file "CYGWIN_LICENSE" for
 details. */
 
-#include "winsup.h"
 #include <errno.h>
 #include <unistd.h>
-#include <limits.h>
-#include "cygerrno.h"
-#include "sync.h"
-#include "sigproc.h"
-#include "pinfo.h"
-#include "psapi.h"
+#include "winsup.h"
 
 /* add timeval values */
 static void
@@ -68,21 +62,11 @@ fill_rusage (struct rusage *r, HANDLE h)
 
   struct timeval tv;
 
-  memset (r, 0, sizeof (*r));
   GetProcessTimes (h, &creation_time, &exit_time, &kernel_time, &user_time);
   totimeval (&tv, &kernel_time, 0, 0);
   add_timeval (&r->ru_stime, &tv);
   totimeval (&tv, &user_time, 0, 0);
   add_timeval (&r->ru_utime, &tv);
-
-  PROCESS_MEMORY_COUNTERS pmc;
-
-  memset (&pmc, 0, sizeof (pmc));
-  if (GetProcessMemoryInfo( h, &pmc, sizeof (pmc)))
-    {
-      r->ru_maxrss += (long) (pmc.WorkingSetSize /1024);
-      r->ru_majflt += pmc.PageFaultCount;
-    }
 }
 
 extern "C"
@@ -112,13 +96,16 @@ getrusage (int intwho, struct rusage *rusage_in)
 
 unsigned long rlim_core = RLIM_INFINITY;
 
-extern "C" int
+extern "C"
+int
 getrlimit (int resource, struct rlimit *rlp)
 {
   MEMORY_BASIC_INFORMATION m;
-
-  if (check_null_invalid_struct_errno (rlp))
-    return -1;
+  if (!rlp || !VirtualQuery (rlp, &m, sizeof (m)) || (m.State != MEM_COMMIT))
+    {
+      set_errno (EFAULT);
+      return -1;
+    }
 
   rlp->rlim_cur = RLIM_INFINITY;
   rlp->rlim_max = RLIM_INFINITY;
@@ -128,19 +115,8 @@ getrlimit (int resource, struct rlimit *rlp)
     case RLIMIT_CPU:
     case RLIMIT_FSIZE:
     case RLIMIT_DATA:
-      break;
     case RLIMIT_STACK:
-      if (!VirtualQuery ((LPCVOID) &m, &m, sizeof m))
-	debug_printf ("couldn't get stack info, returning def.values. %E");
-      else
-	{
-	  rlp->rlim_cur = (DWORD) &m - (DWORD) m.AllocationBase;
-	  rlp->rlim_max = (DWORD) m.BaseAddress + m.RegionSize
-			  - (DWORD) m.AllocationBase;
-	}
-      break;
     case RLIMIT_NOFILE:
-      rlp->rlim_cur = getdtablesize ();
       break;
     case RLIMIT_CORE:
       rlp->rlim_cur = rlim_core;
@@ -156,11 +132,16 @@ getrlimit (int resource, struct rlimit *rlp)
   return 0;
 }
 
-extern "C" int
+extern "C"
+int
 setrlimit (int resource, const struct rlimit *rlp)
 {
-  if (check_null_invalid_struct_errno (rlp))
-    return -1;
+  MEMORY_BASIC_INFORMATION m;
+  if (!rlp || !VirtualQuery (rlp, &m, sizeof (m)) || (m.State != MEM_COMMIT))
+    {
+      set_errno (EFAULT);
+      return -1;
+    }
 
   struct rlimit oldlimits;
 
@@ -182,7 +163,7 @@ setrlimit (int resource, const struct rlimit *rlp)
       break;
     case RLIMIT_NOFILE:
       if (rlp->rlim_cur != RLIM_INFINITY)
-	return setdtablesize (rlp->rlim_cur);
+        return setdtablesize (rlp->rlim_cur);
       break;
     default:
       set_errno (EINVAL);

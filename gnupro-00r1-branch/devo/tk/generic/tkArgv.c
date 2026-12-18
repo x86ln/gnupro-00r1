@@ -10,7 +10,7 @@
  * See the file "license.terms" for information on usage and redistribution
  * of this file, and for a DISCLAIMER OF ALL WARRANTIES.
  *
- * RCS: @(#) $Id: tkArgv.c,v 1.14.178.2 2003/02/04 01:15:21 release Exp $
+ * RCS: @(#) $Id: tkArgv.c,v 1.14.178.1 2000/07/12 18:06:41 release Exp $
  */
 
 #include "tkPort.h"
@@ -294,7 +294,7 @@ Tk_ParseArgv(interp, tkwin, argcPtr, argv, argTable, flags)
 		argc -= 2;
 		break;
 	    case TK_ARGV_VERSION:
-	        Tcl_AppendResult(interp, "Tk version ", TK_VERSION, "-gnupro-00r1p1",
+	        Tcl_AppendResult(interp, "Tk version ", TK_VERSION, "-gnupro-00r1",
 			(char *) NULL);
 		return TCL_ERROR;
 	    default:
