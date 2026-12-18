@@ -1,0 +1,21 @@
+2000-04-25  Felix Lee  <flee@cygnus.com>
+
+	* baseboards/tx39-sim.exp: Use idt, not dve linker script.  Delete
+	misleading comments and null statements.
+
+2000-04-13  Felix Lee  <flee@cygnus.com>
+
+	* contrib/test-tool: don't pass -v -v to dejagnu.  chews up too
+	much disk space.
+
+2000-04-10  Frank Ch. Eigler  <fche@redhat.com>
+
+	* baseboards/mips-sim.exp (ldscript): Use -Tfoo, not -Wl,-Tfoo.
+	(needs_status_wrapper): Set it.
+	* config/sim.exp (sim_load): Treat absence of "EXIT" wrapper message
+	as a failure.
+
+Mon Feb 21 10:10:16 2000  Andrew Cagney  <cagney@b1.cygnus.com>
+
+	* DEJAGNU-HACK-RULES: New file.
+

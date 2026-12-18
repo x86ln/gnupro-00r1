@@ -1,0 +1,25 @@
+1999-12-15  Tim Wall <twall@cygnus.com>
+
+	* Merge from ibmdsp branch
+        * objdump.c (show_line): changed value passed to
+          bfd_find_nearest_line to be an address instead of an
+          octet offset.
+        * objdump.c (dump_data): octet counter was scaled the wrong direction
+
+1999-07-31  Tim Wall <twall@cygnus.com>
+	* objdump.c: Handle multiple-octet bytes.  When calculating an
+	  address offset, convert the number of octets to the number
+	  of target bytes.
+	  Show section BLOCK/CLINK flags and load page.
+	
+1999-07-14  Richard Henderson  <rth@cygnus.com>
+
+	* Makefile.am (readelf.o): Depend on elf/ia64.h too.
+	* readelf.c: Add appropriate IA64 hooks.
+
+1999-05-11  DJ Delorie  <dj@cygnus.com>
+
+	* configure.in, configure: add sh-pe and mips-pe (Windows CE) support
+	* dlltool.c: ditto
+	* rescoff.c (write_coff_file): ditto
+

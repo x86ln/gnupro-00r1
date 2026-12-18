@@ -1,0 +1,359 @@
+2000-05-24  Alexandre Oliva  <aoliva@cygnus.com>
+
+	* gas/all/test-gen.c (output_insns): Output `0*%x' to match
+	current_offset.
+	
+2000-04-09  Tim Wall  <twall@cygnus.com>
+
+        * gas/ia64/opc-m.[ds]: Fix tests failing due to new enforced
+          stops after FIRST/LAST insns.
+	* gas/ia64/dv-waw-err.s: Ditto.
+	* gas/ia64/opc-i.s: Ditto.
+	* gas/ia64/dv-srlz.d: Ditto.
+	* gas/ia64/dv-waw-err.l: Ditto.
+	* gas/ia64/dv-raw-err.l: Ditto.
+	* gas/ia64/dv-raw-err.s: Ditto.
+	* gas/ia64/dv-imply.d: Ditto.
+	* gas/ia64/dv-mutex.d: Ditto.
+
+Fri Mar 31 16:04:18 2000  Jim Wilson  <wilson@cygnus.com>
+
+	* gas/ia64/opc-i.pl: Delete obsolete mov br= instructions.  Fix
+	invalid mov pr.rot= instruction.
+	* gas/ia64/opc-i.d, gas/ia64/opc-i.s: Regenerate.
+
+	* gas/ia64/opc-b.pl: Delete obsolete brp instructions.
+	* gas/ia64/opc-b.d, gas/ia64/opc-b.s: Regenerate.
+
+2000-03-31  Alexandre Oliva  <aoliva@cygnus.com>
+
+	* gas/all/test-gen.c (last_label_offset, last_label_name): New
+	variables.
+	(comma): Make the following space optional for the disassembler.
+	(plus): New macro.
+	(lparen, rparen): Must be quoted for disassembler.
+	(random_order_3u, random_order_16s): New arrays.
+	(random_order_24s, random_order_32s): Likewise.
+	(ulen): Operate on unsinged longs.
+	(signed_constant, unsigned_constant): New functions/macros.
+	(absolute_address): Likewise.
+	(output_insns): Do not repeat insn of randomization_counter does
+	not advance.  Output the current offset relative to the last
+	label.  Accept an optional space between each byte in the insn bit
+	pattern.
+	(output_groups): Record the offset and the name of each label.
+	* gas/all/test-example.c: New file.
+
+	* gas/all/test-gen.c (output_groups): Use the right stream names.
+	Output group name to dis_out too, as a comment.
+2000-03-30  Alexandre Oliva  <aoliva@cygnus.com>
+
+	* gas/all/test-gen.c: Infrastructure for test generators.
+
+2000-02-15  Timothy Wall  <twall@cygnus.com>
+
+	* gas/ia64/dv-branch.[sd]: New DV clear on branch test.
+	* gas/ia64/ia64.exp: Add dv-branch test.
+
+2000-02-06  Timothy Wall  <twall@cygnus.com>
+
+	* gas/ia64/ia64.exp: Add new DV tests.
+	* gas/ia64/dv-entry-err.[sl]: New DV entry paths tests.
+	* gas/ia64/dv-imply.[sd]: New DV implies hints tests.
+	* gas/ia64/dv-mutex.[ds]: New DV mutex hints tests.
+	* gas/ia64/dv-srlz.[ds]: New Automatic insn/data serialization.
+	* gas/ia64/dv-mutex-err.[ls]: New DV detection on mutexes.
+	* gas/ia64/dv-safe.[ds]: New DV safe across calls hint.
+	* gas/ia64/dv-raw-err.[ls]: New RAW DV detection.
+	* gas/ia64/dv-waw-err.[ls]: New WAW DV detection.
+	* gas/ia64/dv-war-err.[ls]: New WAR DV detection.
+	
+2000-01-05  Timothy Wall  <twall@cygnus.com>
+
+	* gas/ia64/opc-a.d: update disassembly (raw bytes unchanged) and
+	  add a stop to the end of the file.
+
+2000-01-03  Timothy Wall  <twall@cygnus.com>
+
+        * gas/tic54x/set.d: global .set symbols should not show up as labels
+        * gas/tic54x/align.d: update for no COFF section size "alignment"
+        * gas/tic54x/extaddr.d: ditto
+        * gas/tic54x/sectiosn.d: ditto
+        * gas/tic54x/opcodes.[sd]: update do to new error trapping
+        * gas/tic54x/tic54x.exp: make all-opcodes run last
+        * gas/tic54x/macro1.s,subsym1.s: NEW tests
+        * gas/tic54x/*.d, gas/tic54x/tic54x.exp: "tic54x" changed to "*c54x"
+        * gas/all/gas.exp: ditto
+        * gas/macros/macros.exp: omit some tests for c54x target
+        * gas/ieee-fp/x930509a.exp: omit test for c54x target
+        * gas/tic54x/opcodes.d: fix ld #k9,dp assembly
+        * gas/all/gas.exp: exclude struct/align/cofftag tests from
+          tic54x testing
+        * gas/tic54x/tic54x.exp: added all-opcodes tests
+        * gas/tic54x/all-opcodes*: NEW tests
+        * gas/tic54x/struct.s: .stag changed to .tag
+
+2000-01-03  Timothy Wall  <twall@cygnus.com>
+
+	* gas/ia64/ia64.exp: add test for X-unit insns
+	* gas/ia64/opc-x.[sd]: New tests
+	* gas/ia64/opc-m.d: add expected stop
+	
+Tue Sep 14 00:48:29 1999  Jeffrey A Law  (law@cygnus.com)
+
+	* gas/hppa/basic/pa20.exp: Update to handle recent changes
+	in PA opcode table ordering.
+
+1999-09-13  Timothy Wall <twall@cygnus.com>
+
+	* gas/tic54x/tic54x.exp: New
+	* gas/tic54x/*.[sd]: New
+
+Sat Aug 28 01:20:18 1999  Jeffrey A Law  (law@cygnus.com)
+
+	* gas/hppa/basic/pa20.exp: Update due to recent PA2.0 support
+	improvements.
+	* gas/hppa/basic/pa20sub.s: Likewise.
+
+Fri Aug  6 09:57:10 1999  Jeffrey A Law  (law@cygnus.com)
+
+	* gas/hppa/basic/pa20add.s: Updates after fixes to parser.
+	* gas/hppa/basic/pa20.exp: Updates after opcode table fixes.
+
+Thu Jul  1 15:43:40 1999  Jeffrey A Law  (law@cygnus.com)
+
+	* gas/hppa/basic/pa20imem.s: Add some regress tests.	
+	* gas/hppa/basic/pa20.exp: Test them.
+	
+Mon Jun 14 19:36:15 1999  Richard Henderson  <rth@cygnus.com>
+
+	* gas/ia64/opc-f.pl: New test generator.
+	* gas/ia64/ia64.exp: Run opc-f.
+	* gas/ia64/opc-f.[sd]: Rebuild.
+
+Mon Jun 14 18:24:16 1999  Richard Henderson  <rth@cygnus.com>
+
+	* gas/ia64/opc-m.pl: New test generator.
+	* gas/ia64/ia64.exp: Run opc-m.
+	* gas/ia64/opc-m.[sd]: Rebuild.
+
+Mon Jun 14 16:40:56 1999  Richard Henderson  <rth@cygnus.com>
+
+	* gas/ia64/regs.pl: Use more caution in bundling.
+	* gas/ia64/opc-a.pl, gas/ia64/opc-i.pl: New test generators.
+	* gas/ia64/fixup-dump.pl: Build the header too.
+	* gas/ia64/{regs,opc-a,opc-i}.[ds]: Rebuild.
+	* gas/ia64/ia64.exp: Run opc-i.
+
+Thu Jun 10 18:34:42 1999  Richard Henderson  <rth@cygnus.com>
+
+	* gas/ia64/opc-b.pl: New test generator.
+	* gas/ia64/opc-b.[sd]: Build.
+	* gas/ia64/ia64.exp: Run it.
+
+Thu Jun 10 17:24:35 1999  Richard Henderson  <rth@cygnus.com>
+
+	* gas/ia64/ia64.exp (opc-d-err): Don't use -al.
+	* gas/ia64/opc-a-err.s: Add more stuff.
+
+Thu Jun 10 16:44:13 1999  Richard Henderson  <rth@cygnus.com>
+
+	* gas/ia64/opc-d.s: New test.
+	* gas/ia64/opc-d-err.s: New test.
+
+Thu Jun 10 13:53:17 1999  Richard Henderson  <rth@cygnus.com>
+
+	* gas/vtable/vtable.exp: Don't run for ia64.
+
+	* gas/ia64/ia64.exp: New file.
+	* gas/ia64/ia64.pl: New test generator.
+	* gas/ia64/ia64.[sd]: New test.
+
+Thu Apr 15 15:03:43 1999  Jeffrey A Law  (law@cygnus.com)
+
+	* gas/hppa/basic/pa20imem.s: New test file.
+	* gas/hppa/basic/pa20coprmem.s: New test file.
+	* gas/hppa/basic/pa20fmem.s: New test file.
+	* gas/hppa/basic/pa20.exp: Run them.
+
+Fri Apr  9 21:05:13 1999  Jeffrey A Law  (law@cygnus.com)
+
+	* gas/hppa/basic/pa20sys.s: New test file.
+	* gas/hppa/basic/pa20.exp: Run it.
+
+Thu Mar 25 16:19:15 1999  Jeffrey A Law  (law@cygnus.com)
+
+	* gas/hppa/basic/pa20mmx.s: New test file.
+	* gas/hppa/basic/pa20.exp: Run it.
+
+Wed Mar 24 13:54:57 1999  Jeffrey A Law  (law@cygnus.com)
+
+	* gas/hppa/basic/pa20branch.s: New test file.
+	* gas/hppa/basic/pa20.exp: Run it.
+
+	* gas/hppa/basic/pa20cmpib.s: New test file.
+	* gas/hppa/basic/pa20.exp: Run it.
+
+	* gas/hppa/basic/pa20cmpb.s: New test file.
+	* gas/hppa/basic/pa20.exp: Run it.
+
+Tue Mar 23 19:54:30 1999  Jeffrey A Law  (law@cygnus.com)
+
+	* gas/hppa/basic/pa20bb.s: New test file.
+	* gas/hppa/basic/pa20.exp: Run it.
+
+	* gas/hppa/basic/pa20depd.s: New test file.
+	* gas/hppa/basic/pa20.exp: Run it.
+
+	* gas/hppa/basic/pa20depw.s: New test file.
+	* gas/hppa/basic/pa20.exp: Run it.
+
+Mon Mar 22 12:07:19 1999  Jeffrey A Law  (law@cygnus.com)
+
+	* gas/hppa/basic/pa20extrd.s: New test file.
+	* gas/hppa/basic/pa20.exp: Run it.
+
+	* gas/hppa/basic/pa20extrw.s: New test file.
+	* gas/hppa/basic/pa20.exp: Run it.
+
+	* gas/hppa/basic/pa20shladd.s: New test file.
+	* gas/hppa/basic/pa20.exp: Run it.
+
+	* gas/hppa/basic/pa20shrpd.s: New test file.
+	* gas/hppa/basic/pa20.exp: Run it.
+
+	* gas/hppa/basic/pa20shrpw.s: New test file.
+	* gas/hppa/basic/pa20.exp: Run it.
+
+Fri Mar 19 10:06:13 1999  Jeffrey A Law  (law@cygnus.com)
+
+	* gas/hppa/basic/pa20subi.s: New test file.
+	* gas/hppa/basic/pa20.exp: Run it.
+
+	* gas/hppa/basic/pa20sub.s: New test file.
+	* gas/hppa/basic/pa20.exp: Run it.
+
+	* gas/hppa/basic/pa20unit.s: Add "uaddcm" tests
+	* gas/hppa/basic/pa20.exp: Corresponding changes.
+
+Thu Mar 18 10:43:22 1999  Jeffrey A Law  (law@cygnus.com)
+
+	* gas/hppa/basic/pa20unit.s: New test file.
+	* gas/hppa/basic/pa20.exp: Run it.
+
+	* gas/hppa/basic/pa20cmpclr.s: New test file.
+	* gas/hppa/basic/pa20.exp: Run it.
+
+	* gas/hppa/basic/pa20logical.s: New test file.
+	* gas/hppa/basic/pa20.exp: Run it.
+
+	* gas/hppa/basic/pa20add.s: Add "addi" tests.
+	* gas/hppa/basic/pa20.exp: Corresponding changes.
+
+	* gas/hppa/basic/pa20addb.s: New test file.
+	* gas/hppa/basic/pa20.exp: Run it.
+
+Thu Mar 18 01:59:03 1999  Jeffrey A Law  (law@cygnus.com)
+
+	* gas/hppa/basic/pa20.exp: New test driver.
+	* gas/hppa/basic/pa20add.s: New test file.
+	* gas/hppa/basic/pa20fp.s: New test file.
+	* gas/hppa/basic/pa20misc.s: New test file.
+
+Fri Feb  5 19:53:52 1999  Doug Evans  <devans@canuck.cygnus.com>
+
+	* gas/m32r/relax-2.[sd]: New testcase.
+	* gas/m32r/m32rx.exp: Run it.
+
+Thu Feb  4 14:13:32 1999  Doug Evans  <devans@canuck.cygnus.com>
+
+	* gas/m32r/outofrange.s: New testcase.
+	* gas/m32r/error.exp: Run it.
+
+1999-01-06  Doug Evans  <devans@casey.cygnus.com>
+
+	* gas/m32r/interfere.s: New testcase.
+	* gas/m32r/error.exp: Run it.
+
+Tue Jul 28 10:11:22 1998  Doug Evans  <devans@canuck.cygnus.com>
+
+	* gas/m32r/m32rx.s: Test new insns.
+	* gas/m32r/m32rx.d: Ditto.
+
+Wed May 13 15:06:31 1998  Doug Evans  <devans@canuck.cygnus.com>
+
+	* gas/m32r/m32rx.d: Pass --enable-special to gas.
+
+Thu Apr  2 16:49:29 1998  Nick Clifton  <nickc@cygnus.com>
+
+	* gas/m32r/m32rx.d: Fix SATB and SAT bit patterns.
+	* gas/m32r/allinsn.d: Fix expected result for CMPUI insn.
+
+Wed Apr  1 14:59:29 1998  Nick Clifton  <nickc@cygnus.com>
+
+	* gas/m32r/m32rx.d: Fix SATB bit pattern.
+
+Sun Mar 29 13:05:41 1998  Nick Clifton  <nickc@cygnus.com>
+
+	* gas/m32r/m32rx.d: Fix expected results for parallel lock.
+
+Mon Mar 23 11:34:00 1998  Nick Clifton  <nickc@cygnus.com>
+
+	* gas/m32r/m32rx.d: Fix sath bit pattern (PR15418).
+
+Mon Feb 23 10:31:05 1998  Jeffrey A Law  (law@cygnus.com)
+
+	* gas/mips/vr5400.s: Use absolute expression for performance
+	register number.
+	* gas/mips/vr5400.d: Corresponding changes.
+
+Thu Feb 19 10:35:48 1998  Nick Clifton  <nickc@cygnus.com>
+
+	* gas/m32r/m32rx.s (mvtc__subv): Avoid register conflict.
+
+	* gas/m32r/m32rx.d: Updated to match latest assembler output.
+
+Fri Feb 13 14:44:32 1998  Nick Clifton  <nickc@cygnus.com>
+
+	* gas/m32r/m32rx.s (rte__subx): Do not perform RTE and SUBX in
+	parallel since they both write to the C bit.
+
+Mon Feb  9 17:19:05 1998  Nick Clifton  <nickc@cygnus.com>
+
+	* gas/m32r/m32rx.s: Add tests for DIVH and new versions of RAC and
+	RACH instructions.  Rename MACHL1 ro MACLH1.
+
+Fri Jan 23 10:30:29 1998  Nick Clifton  <nickc@cygnus.com>
+
+	* gas/m32r/m32rx.s: Use 'label' as desitnation of branches.
+	* gas/m32r/m32rx.d: Update to match latest disassembly.
+
+Thu Jan 22 17:29:07 1998  Nick Clifton  <nickc@cygnus.com>
+
+	* gas/m32r/m32rx.s: Add tests for automatic parallelisation.
+	* gas/m32r/m32rx.d: Add results of automatic parallelisation.
+	* gas/m32r/relax-1.d: Add results of automatic parallelisation.
+	* gas/m32r/uppercase.d: Add results of automatic parallelisation.
+
+Thu Dec 18 11:10:42 1997  Nick Clifton  <nickc@cygnus.com>
+
+	* gas/m32r/m32rx.d: New file.
+	* gas/m32r/m32rx.s: New file.
+	* gas/m32r/m32rx.exp: New file.
+
+Mon Dec 15 10:34:15 1997  Jeffrey A Law  (law@cygnus.com)
+
+	* gas/mips/vr5400.s: Tweak mfpc, mtpc, mfps, mfps, and mtps for
+	better testing coverage.
+	* gas/mips/vr5400.d: Corresponding changes.
+
+Tue Dec  9 13:19:58 1997  Jeffrey A Law  (law@cygnus.com)
+
+	* gas/mips/vr5400.d: Minor tweaks for more accurate matching.
+
+Fri Nov  7 21:32:01 1997  Ken Raeburn  <raeburn@cygnus.com>
+
+	* gas/mips/vr5400.s, gas/mips/vr5400.d: New test, for
+	VR5400-specific instructions.
+	* gas/mips/mips.exp: Run it.
+

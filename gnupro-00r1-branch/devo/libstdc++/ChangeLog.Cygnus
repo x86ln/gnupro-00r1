@@ -1,0 +1,15 @@
+1999-08-19  Angela Marie Thomas <angela@cygnus.com>
+
+	* Makefile.in: Install libstdc++.a symlink in a sane place.
+
+2000-02-25  Frank Ch. Eigler  <fche@cygnus.com>
+
+	* Makefile.in (libstdc++-dll): New phony target.
+	(install): Install it.
+	* config/cygwin.ml: New file.
+	* configure.in (cygwin host): Use mh/mt-winx86pic if --enable-shared.
+	(cygwin target): Use cygwin.ml if --enable-shared.
+	* winlibtool.sh: New file - minimal libtool emulation.
+	* std/bastring.h (nilRep): Mark as _G_DLLEXTERN.
+	* stl/stl_alloc.h (__malloc_alloc_oom_handler): Ditto.
+	(_S_start_free, _S_end_free, _S_heap_size): Ditto.

@@ -1,0 +1,3 @@
+199-12-17  Timothy Wall <twall@cygnus.com>
+
+        * binutils-all/objdump.exp: change expected section sizes for c54x

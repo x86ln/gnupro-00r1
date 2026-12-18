@@ -1,0 +1,27 @@
+Fri Mar 24 16:44:00 2000  Jeff Johnston <jjohnstn@cygnus.com>
+
+	* libc/sys/idt/aclocal.m4: Ditto.
+	* libc/sys/idt/configure: Ditto.
+	* testsuite/aclocal.m4: Ditto.
+	* testsuite/configure: Ditto.
+Tue Feb 15 15:20:00 2000  Jeff Johnston <jjohnstn@cygnus.com>
+
+	* NEWLIB-HACK-RULES: Changed to reflect sourceware information.
+
+1999-11-02  Nick Clifton  <nickc@cygnus.com>
+
+	* configure.host: Add support for strongarm-pe target.
+
+Sun May  9 17:48:48 1999  Jim Wilson  <wilson@cygnus.com>
+
+	* libc/include/machine/ieeefp.h: Add ia64 support.
+	* configure.host: Likewise.
+	
+Wed Mar 17 16:35:04 1999  Jeff Johnston  <jjohnstn@cygnus.com>
+
+	* libc/machine/i386/Makefile.am (lib_a_SOURCES): Added missing
+	f_tanf reference.
+	* libc/machine/i386/Makefile.in: Regenerated.
+	* libc/include/machine/fastmath.h: Add definitions for x86
+	fast-math routines.
+

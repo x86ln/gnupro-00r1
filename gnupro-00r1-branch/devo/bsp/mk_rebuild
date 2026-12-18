@@ -1,0 +1,26 @@
+#! /bin/sh
+
+am30_dirs="am30 am30/eval1"
+arm_dirs="arm arm/sa1110as arm/sa-iop arm/ebsa-285 arm/sa1100mm arm/sa1100dp arm/aeb-1 arm/armpid arm/cma222 arm/xaret"
+fr30_dirs="fr30 fr30/eval1"
+frv_dirs="frv frv/tomcat frv/sim"
+mips_dirs="mips mips/sim mips/dve49 mips/dve39 mips/jmr3904"
+m68k_dirs="m68k m68k/328ads"
+ppc_dirs="ppc ppc/mbx"
+sparc_dirs="sparc sparc/mb8683x"
+
+all_subdirs="$am30_dirs $arm_dirs $fr30_dirs $frv_dirs $mips_dirs $m68k_dirs $ppc_dirs $sparc_dirs"
+
+aclocal_dirs="doc $all_subdirs"
+autoconf_dirs=". doc $all_subdirs"
+automake_dirs=". doc $all_subdirs"
+
+popdir=`pwd`
+
+aclocal
+for i in $aclocal_dirs ; do cp aclocal.m4 $i ; done
+for i in $autoconf_dirs ; do echo "Running autoconf in $i" ; cd $i ; rm -f configure ; autoconf ; cd $popdir ; done
+for i in $automake_dirs ; do echo "Running automake in $i" ; cd $i ; rm -f Makefile.in ; automake ; cd $popdir ; done
+
+
+
